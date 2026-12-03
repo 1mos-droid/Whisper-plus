@@ -45,6 +45,11 @@ class Segment:
     text: str
     speaker: Optional[str] = None
     words: list[Word] = field(default_factory=list)
+    # approx=True: the model gave no word timings for this stretch, so start/end
+    # are the chunk's bounds, not the exact moment the words were spoken.
+    approx: bool = False
+    # The model's original text, before vocabulary casing or LLM cleanup.
+    raw_text: Optional[str] = None
 
 
 @dataclass
@@ -62,10 +67,20 @@ class Transcript:
     segments: list[Segment]
     words: list[Word]
     timings: dict = field(default_factory=dict)  # seconds spent per stage
+    # "ok", "no_speech" (VAD found nothing; ASR skipped) or "partial" (the
+    # transcript is complete but an optional stage such as diarization failed)
+    status: str = "ok"
+    warnings: list[str] = field(default_factory=list)
 
     @property
     def text(self) -> str:
         return " ".join(s.text for s in self.segments).strip()
+
+    @property
+    def raw_text(self) -> str:
+        """The transcript exactly as the model produced it."""
+        return " ".join((s.raw_text if s.raw_text is not None else s.text)
+                        for s in self.segments).strip()
 
     def to_dict(self) -> dict:
         return asdict(self)

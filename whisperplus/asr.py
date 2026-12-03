@@ -12,6 +12,7 @@ Model names you can pass on the command line:
     parakeet-v3         nvidia/parakeet-tdt-0.6b-v3   (25 European languages)
     parakeet-onnx       same model as parakeet, ONNX int8: light install, fast on CPU
     parakeet-v3-onnx    ONNX int8 of parakeet-v3
+    whisper-large-v3-onnx  Whisper baseline on CPU, no GPU or Hugging Face needed
     qwen3-asr           Qwen/Qwen3-ASR-1.7B           (needs a GPU)
     qwen3-asr-0.6b      Qwen/Qwen3-ASR-0.6B
     whisper-large-v3    the baseline to beat
@@ -22,7 +23,9 @@ Model names you can pass on the command line:
 """
 from __future__ import annotations
 
+import difflib
 import os
+import re
 import tempfile
 from pathlib import Path
 from typing import Optional
@@ -44,7 +47,7 @@ def _device(device: str) -> str:
 class NemoBackend:
     """NVIDIA NeMo models (Parakeet and friends). Gives word timestamps."""
 
-    def __init__(self, model_id: str, device: str = "auto", batch_size: int = 8):
+    def __init__(self, model_id: str, device: str = "auto", batch_size: int = 8, **_):
         import nemo.collections.asr as nemo_asr
 
         self.model_id = model_id
@@ -81,7 +84,8 @@ class OnnxParakeetBackend:
     The model (~650 MB) downloads from GitHub on first use.
     """
 
-    def __init__(self, model_id: str, device: str = "auto", batch_size: int = 4, **_):
+    def __init__(self, model_id: str, device: str = "auto", batch_size: int = 4,
+                 vocab: Optional[list[str]] = None, vocab_boost: float = 3.0, **_):
         import sherpa_onnx
 
         from .downloads import fetch
@@ -92,26 +96,171 @@ class OnnxParakeetBackend:
         # whole file at once ran out of memory on a 10-minute file (8 GB RAM);
         # tested: batch 1 = 1.9 GB, batch 4 = 3.1 GB, same speed on 2 CPUs.
         self.batch_size = max(1, min(batch_size, 2))
-        self.rec = sherpa_onnx.OfflineRecognizer.from_transducer(
+        kwargs = dict(
             encoder=str(d / "encoder.int8.onnx"), decoder=str(d / "decoder.int8.onnx"),
             joiner=str(d / "joiner.int8.onnx"), tokens=str(d / "tokens.txt"),
             model_type="nemo_transducer", num_threads=os.cpu_count() or 2)
+        self.rec = sherpa_onnx.OfflineRecognizer.from_transducer(**kwargs)
+        self.rec_hot, self.vocab = None, vocab or []
+        if vocab:
+            # Hotwords: during beam search, paths that spell a vocabulary term
+            # get a bonus of `vocab_boost` per token, so "Kokrobitey" can beat
+            # "Kakrobiti". This needs beam search and a BPE vocab.
+            # Tested: beam search sometimes DROPS unclear words, and a boosted
+            # common word can be REPEATED, so we decode both ways and take only
+            # the vocabulary fixes: see merge_hotword_result().
+            cache = Path(tempfile.mkdtemp(prefix="wp_hot_"))
+            self.rec_hot = sherpa_onnx.OfflineRecognizer.from_transducer(
+                **kwargs, decoding_method="modified_beam_search", max_active_paths=8,
+                hotwords_file=str(write_hotwords(vocab, cache / "hotwords.txt")),
+                hotwords_score=vocab_boost, modeling_unit="bpe",
+                bpe_vocab=str(write_bpe_vocab(d / "tokens.txt", cache / "bpe.vocab")))
+        self.hotword_wins = 0  # how many spans were taken from the hotword decode
 
-    def transcribe(self, chunks: list[Chunk], **_) -> list[ChunkResult]:
+    def _decode(self, rec, chunks: list[Chunk]) -> list[ChunkResult]:
         out = []
         for i in range(0, len(chunks), self.batch_size):
             streams = []
             for c in chunks[i:i + self.batch_size]:
-                s = self.rec.create_stream()
+                s = rec.create_stream()
                 s.accept_waveform(SAMPLE_RATE, c.audio)
                 streams.append(s)
-            self.rec.decode_streams(streams)  # decodes the batch in parallel
+            rec.decode_streams(streams)  # decodes the batch in parallel
             for s in streams:
                 r = s.result
                 durs = list(getattr(r, "durations", None) or [])
                 words = tokens_to_words(list(r.tokens), list(r.timestamps), durs)
                 out.append(ChunkResult(text=r.text.strip(), words=words))
         return out
+
+    def transcribe(self, chunks: list[Chunk], **_) -> list[ChunkResult]:
+        plain = self._decode(self.rec, chunks)
+        if self.rec_hot is None:
+            return plain
+        hot = self._decode(self.rec_hot, chunks)
+        out = []
+        for p, h in zip(plain, hot):
+            merged, taken = merge_hotword_result(p, h, self.vocab)
+            self.hotword_wins += taken
+            out.append(merged)
+        return out
+
+
+class OnnxWhisperBackend:
+    """Whisper converted to ONNX (int8), run with sherpa-onnx on CPU.
+
+    Mainly here so you can measure the Whisper baseline without a GPU or
+    Hugging Face. large-v3 is ~1 GB to download and slow on CPU.
+    """
+
+    def __init__(self, model_id: str, device: str = "auto", **_):
+        import sherpa_onnx
+
+        from .downloads import fetch
+
+        d = fetch(model_id)
+        prefix = {"whisper-large-v3-int8": "large-v3", "whisper-turbo-int8": "turbo"}[model_id]
+        self.model_id = model_id
+        self.prefix, self.dir, self.lang = prefix, d, None
+        self._make = lambda lang: sherpa_onnx.OfflineRecognizer.from_whisper(
+            encoder=str(d / f"{prefix}-encoder.int8.onnx"),
+            decoder=str(d / f"{prefix}-decoder.int8.onnx"),
+            tokens=str(d / f"{prefix}-tokens.txt"), language=lang or "",
+            num_threads=os.cpu_count() or 2, enable_token_timestamps=True)
+        self.rec = None
+
+    def transcribe(self, chunks: list[Chunk], language: Optional[str] = None, **_) -> list[ChunkResult]:
+        if self.rec is None or language != self.lang:
+            self.rec, self.lang = self._make(language), language
+        out = []
+        for c in chunks:
+            s = self.rec.create_stream()
+            s.accept_waveform(SAMPLE_RATE, c.audio)
+            self.rec.decode_stream(s)
+            r = s.result
+            words = tokens_to_words(list(r.tokens), list(r.timestamps or []), [])
+            out.append(ChunkResult(text=r.text.strip(), words=words))
+        return out
+
+
+def _bare(s: str) -> str:
+    return re.sub(r"[^\w']", "", s.lower())
+
+
+def merge_hotword_result(plain: ChunkResult, hot: ChunkResult, vocab: list[str]) -> tuple[ChunkResult, int]:
+    """Take ONLY the vocabulary fixes from the hotword decode.
+
+    Both decodes are lined up word by word (difflib). Where the hotword decode
+    REPLACED some plain words and the replacement contains a vocabulary term
+    the plain words lacked ("Kakrobiti" -> "Kokrobitey"), we use its words
+    for that span. Everything else comes from the plain decode, because beam
+    search with hotwords was seen both dropping unclear words and repeating a
+    boosted word ("from Psalms from the Psalms of Psalms").
+    Returns (merged result, number of spans taken from the hotword decode).
+    """
+    terms = {_bare(w) for t in vocab for w in hotword_form(t).split() if _bare(w)}
+    if not terms or not plain.words or not hot.words:
+        return plain, 0
+    a = [_bare(w.text) for w in plain.words]
+    b = [_bare(w.text) for w in hot.words]
+    merged, taken = [], 0
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        gained = {t for t in b[j1:j2] if t in terms} - set(a[i1:i2])
+        if op == "replace" and gained and abs((j2 - j1) - (i2 - i1)) <= 1:
+            merged += hot.words[j1:j2]  # same shape: take the span as a whole
+            taken += 1
+        elif op == "replace" and gained:
+            # Very different lengths: taking the span would drop or add words.
+            # Swap only the plain word that looks most like each gained term.
+            span = [Word(w.start, w.end, w.text) for w in plain.words[i1:i2]]
+            for term in gained:
+                best, score = None, 0.5
+                for w in span:
+                    r = difflib.SequenceMatcher(None, _bare(w.text), term).ratio()
+                    if r > score:
+                        best, score = w, r
+                if best is not None:
+                    src = next(h for h in hot.words[j1:j2] if _bare(h.text) == term)
+                    tail = re.sub(r"^[\w'-]+", "", best.text)  # keep its punctuation
+                    best.text = re.sub(r"[^\w'-]+$", "", src.text) + tail
+                    taken += 1
+            merged += span
+        else:
+            merged += plain.words[i1:i2]
+    if not taken:
+        return plain, 0
+    from .segment import join_words
+    words = [Word(w.start, w.end, w.text) for w in merged]
+    return ChunkResult(text=join_words(words), words=words), taken
+
+
+def write_bpe_vocab(tokens_txt: Path, out: Path) -> Path:
+    """Rebuild the sentencepiece-style vocab sherpa-onnx needs to tokenise hotwords.
+
+    The ONNX Parakeet package ships only tokens.txt. A vocab where longer
+    pieces score higher makes the tokeniser prefer whole pieces, which is
+    close to what the real sentencepiece model would do.
+    """
+    with open(tokens_txt, encoding="utf-8") as src, open(out, "w", encoding="utf-8") as dst:
+        for line in src:
+            piece = line.rstrip("\n").rsplit(" ", 1)[0]
+            if piece and not piece.startswith("<"):
+                dst.write(f"{piece}\t{-1.0 / (len(piece) + 1):.6f}\n")
+    return out
+
+
+def hotword_form(term: str) -> str:
+    """Write a term the way the model tends to spell words: 'CHEMSA' -> 'Chemsa'.
+
+    The model rarely emits long runs of capitals, so an all-caps hotword is
+    hard for it to produce. fix_vocab_case() puts the capitals back afterwards.
+    """
+    return " ".join(w.capitalize() if w.isupper() and len(w) > 2 else w for w in term.split())
+
+
+def write_hotwords(vocab: list[str], out: Path) -> Path:
+    out.write_text("\n".join(hotword_form(t) for t in vocab if t.strip()) + "\n", encoding="utf-8")
+    return out
 
 
 def tokens_to_words(tokens: list[str], starts: list[float], durations: list[float]) -> list[Word]:
@@ -143,12 +292,17 @@ class QwenBackend:
     """
 
     def __init__(self, model_id: str, device: str = "auto", batch_size: int = 8,
-                 use_aligner: bool = True):
+                 use_aligner: bool = True, **_):
         import torch
         from qwen_asr import Qwen3ASRModel
 
         dev = "cuda:0" if _device(device) == "cuda" else "cpu"
-        dtype = torch.bfloat16 if dev.startswith("cuda") else torch.float32
+        # bfloat16 only where the GPU supports it natively (A100, L4, ...).
+        # Colab's free T4 doesn't, so it gets float16; CPUs get float32.
+        if dev.startswith("cuda"):
+            dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+        else:
+            dtype = torch.float32
         kwargs = dict(dtype=dtype, device_map=dev,
                       max_inference_batch_size=batch_size, max_new_tokens=512)
         self.use_aligner = use_aligner
@@ -243,13 +397,15 @@ ALIASES = {
     "parakeet-v3": ("nemo", "nvidia/parakeet-tdt-0.6b-v3"),
     "parakeet-onnx": ("onnx", "parakeet-v2-int8"),
     "parakeet-v3-onnx": ("onnx", "parakeet-v3-int8"),
+    "whisper-large-v3-onnx": ("whisper-onnx", "whisper-large-v3-int8"),
+    "whisper-turbo-onnx": ("whisper-onnx", "whisper-turbo-int8"),
     "qwen3-asr": ("qwen", "Qwen/Qwen3-ASR-1.7B"),
     "qwen3-asr-0.6b": ("qwen", "Qwen/Qwen3-ASR-0.6B"),
     "whisper-large-v3": ("whisper", "large-v3"),
     "whisper-turbo": ("whisper", "large-v3-turbo"),
 }
 
-_BACKENDS = {"nemo": NemoBackend, "onnx": OnnxParakeetBackend,
+_BACKENDS = {"nemo": NemoBackend, "onnx": OnnxParakeetBackend, "whisper-onnx": OnnxWhisperBackend,
              "qwen": QwenBackend, "whisper": WhisperBackend}
 
 

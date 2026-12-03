@@ -9,4 +9,4 @@ Quick use from Python:
     t = tr.transcribe("talk.mp3")
     write_all(t, "outputs", ["txt", "srt"])
 """
-__version__ = "0.1.0"
+__version__ = "0.2.0"

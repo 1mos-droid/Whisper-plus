@@ -16,24 +16,50 @@ from .types import Chunk, ChunkResult, Segment, Word
 SENTENCE_END = (".", "?", "!")
 
 
-def stitch(chunks: list[Chunk], results: list[ChunkResult]) -> tuple[list[Word], list[Segment]]:
-    """Shift each chunk's word times by the chunk start.
+def stitch(chunks: list[Chunk], results: list[ChunkResult],
+           min_coverage: float = 0.6) -> tuple[list[Word], list[Segment]]:
+    """Put every chunk's result on one timeline. Never drops a chunk.
 
-    Returns (all_words, chunk_segments). chunk_segments is the fallback used
-    when a backend gave no word timestamps: one segment per chunk.
+    Returns (timed_words, coarse_segments):
+      * a chunk whose words have timestamps contributes its words, shifted by
+        the chunk start and clamped inside the chunk;
+      * a chunk with text but no usable word timings (or timings that cover
+        less than `min_coverage` of its text) becomes ONE coarse segment
+        spanning the chunk, marked approx=True, so its text is kept.
     """
+    if len(results) != len(chunks):
+        raise ValueError(f"ASR backend returned {len(results)} results for "
+                         f"{len(chunks)} chunks; refusing to guess which audio is missing")
     words: list[Word] = []
-    fallback: list[Segment] = []
+    coarse: list[Segment] = []
     for c, r in zip(chunks, results):
-        if not r.text:
+        text = (r.text or "").strip()
+        if not text:
             continue
-        shifted = [Word(start=round(c.start + w.start, 3),
-                        end=round(c.start + w.end, 3), text=w.text)
-                   for w in r.words if w.text]
-        restore_punctuation(r.text, shifted)
-        words.extend(shifted)
-        fallback.append(Segment(start=c.start, end=c.end, text=r.text, words=shifted))
-    return words, fallback
+        shifted = []
+        for w in r.words:
+            if not w.text or not w.text.strip():
+                continue
+            start = min(max(c.start + w.start, c.start), c.end)
+            end = min(max(c.start + w.end, start), c.end)
+            shifted.append(Word(start=round(start, 3), end=round(end, 3), text=w.text.strip()))
+        shifted.sort(key=lambda w: w.start)
+        n_text = len(text.split())
+        if shifted and n_text > 1 and len(shifted) >= min_coverage * n_text:
+            restore_punctuation(text, shifted)
+            words.extend(shifted)
+        elif shifted and n_text <= 1:  # e.g. Chinese/Japanese: no spaces to count
+            words.extend(shifted)
+        else:
+            coarse.append(Segment(start=c.start, end=c.end, text=text, approx=True))
+    return words, coarse
+
+
+def build_segments(words: list[Word], coarse: list[Segment]) -> list[Segment]:
+    """Group timed words into sentences and merge in the coarse segments, in time order."""
+    segments = group_words(words) + list(coarse)
+    segments.sort(key=lambda s: (s.start, s.end))
+    return segments
 
 
 def _bare(s: str) -> str:
@@ -89,14 +115,19 @@ def group_words(words: list[Word], max_pause: float = 1.0, max_len: float = 15.0
     return segments
 
 
+_NO_SPACE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\u0e00-\u0e7f]")
+
+
 def join_words(words: list[Word]) -> str:
-    """Join tokens with spaces, but don't put a space before punctuation."""
+    """Join tokens with spaces, but no space before punctuation, and none
+    between Chinese/Japanese/Thai characters (those languages don't use spaces)."""
     out = ""
     for w in words:
         t = w.text.strip()
         if not t:
             continue
-        if out and not t[0] in ",.?!;:%)'" and not out.endswith(("(", "'")):
+        if (out and t[0] not in ",.?!;:%)'" and not out.endswith(("(", "'"))
+                and not (_NO_SPACE.match(t[0]) and _NO_SPACE.match(out[-1]))):
             out += " "
         out += t
     return out

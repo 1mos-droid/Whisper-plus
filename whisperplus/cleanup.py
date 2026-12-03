@@ -1,16 +1,17 @@
 """Stage 7 - LLM cleanup (optional, OFF by default).
 
 An instruction-tuned LLM fixes punctuation, capitalisation and the spelling
-of terms from your vocabulary file. LLMs love to "improve" text, which would
-make the transcript less faithful, so three guards are in place:
+of terms from your vocabulary file. LLMs love to "improve" text, and even one
+inserted word ("not") can reverse a sentence's meaning, so the rules are strict:
 
   1. A strict prompt: fix only, never add, remove or reorder words.
   2. Each line is sent with a number and must come back with the same number.
-  3. Each returned line is compared with the original; if too many words
-     changed, the original line is kept.
-
-Always re-run the benchmark with and without cleanup: keep it only if WER
-does not go up.
+  3. A returned line is accepted ONLY if it has exactly the same words in the
+     same order as the original, ignoring case and punctuation. The single
+     exception: a word may be swapped for a term from your vocabulary file
+     (e.g. "chemsa" -> "CHEMSA", "kakrobiti" -> "Kokrobitey").
+  4. The model's original text is kept in Segment.raw_text, and the timed
+     words are updated to match, so text and timings never disagree.
 """
 from __future__ import annotations
 
@@ -32,17 +33,35 @@ SYSTEM = (
 LINE_RE = re.compile(r"^\s*\[(\d+)\]\s?(.*)$")
 
 
+def _bare(s: str) -> str:
+    return re.sub(r"[^\w']", "", s.lower())
+
+
 def similarity(a: str, b: str) -> float:
     """Word-level similarity between 0 and 1 (case and punctuation ignored)."""
-    norm = lambda s: re.sub(r"[^\w\s']", " ", s.lower()).split()
+    norm = lambda s: [w for w in (_bare(t) for t in s.split()) if w]
     return difflib.SequenceMatcher(None, norm(a), norm(b)).ratio()
 
 
-def accept(original: str, fixed: str, min_similarity: float = 0.85) -> str:
+def _vocab_words(vocab: list[str]) -> set[str]:
+    return {_bare(w) for term in vocab for w in term.split() if _bare(w)}
+
+
+def accept(original: str, fixed: str, vocab: Optional[list[str]] = None) -> str:
+    """Return `fixed` only if it changes nothing but punctuation, case and
+    vocabulary spellings; otherwise return `original` unchanged."""
     fixed = fixed.strip()
     if not fixed:
         return original
-    return fixed if similarity(original, fixed) >= min_similarity else original
+    a, b = original.split(), fixed.split()
+    if len(a) != len(b):
+        return original  # a word was added or removed: reject
+    allowed = _vocab_words(vocab or [])
+    for x, y in zip(a, b):
+        bx, by = _bare(x), _bare(y)
+        if bx != by and by not in allowed:
+            return original  # a word changed into something not in the vocab
+    return fixed
 
 
 def build_prompt(lines: list[str], vocab: list[str]) -> str:
@@ -96,7 +115,11 @@ def load_llm(backend: str = "transformers", model_id: Optional[str] = None):
 
 def clean_segments(segments: list[Segment], llm, vocab: list[str],
                    batch: int = 12) -> tuple[int, int]:
-    """Clean segment texts in place. Returns (changed, rejected) counts."""
+    """Clean segment texts in place. Returns (changed, rejected) counts.
+
+    Accepted edits are copied onto the segment's timed words too (same word
+    count is guaranteed by accept()), and the original stays in raw_text.
+    """
     changed = rejected = 0
     for i in range(0, len(segments), batch):
         group = segments[i:i + batch]
@@ -104,12 +127,18 @@ def clean_segments(segments: list[Segment], llm, vocab: list[str],
         reply = llm.chat(SYSTEM, build_prompt(lines, vocab))
         fixed = parse_reply(reply, len(lines))
         for j, seg in enumerate(group):
-            if j not in fixed:
+            if j not in fixed or fixed[j].strip() == seg.text:
                 continue
-            new = accept(seg.text, fixed[j])
-            if new == seg.text and fixed[j].strip() != seg.text:
+            new = accept(seg.text, fixed[j], vocab)
+            if new == seg.text:
                 rejected += 1
-            elif new != seg.text:
-                changed += 1
+                continue
+            if seg.raw_text is None:
+                seg.raw_text = seg.text
+            tokens = new.split()
+            if seg.words and len(seg.words) == len(tokens):
+                for w, t in zip(seg.words, tokens):
+                    w.text = t
             seg.text = new
+            changed += 1
     return changed, rejected

@@ -38,9 +38,9 @@ def test_stitch_shifts_times():
     chunks = [Chunk(0, 5), Chunk(10, 15)]
     results = [ChunkResult("hi there", [Word(0.1, 0.3, "hi"), Word(0.4, 0.8, "there")]),
                ChunkResult("bye", [Word(1.0, 1.2, "bye")])]
-    words, fallback = stitch(chunks, results)
+    words, coarse = stitch(chunks, results)
     assert [w.start for w in words] == [0.1, 0.4, 11.0]
-    assert len(fallback) == 2
+    assert coarse == []  # every chunk had word timings
 
 
 def test_group_words_splits_on_speaker_and_sentence():
@@ -59,7 +59,8 @@ def test_speakers():
     turns = rename_speakers([SpeakerTurn(0, 5, "SPEAKER_07"), SpeakerTurn(5, 9, "SPEAKER_02")])
     assert turns[0].speaker == "Speaker 1" and turns[1].speaker == "Speaker 2"
     assert speaker_for(4, 6.5, turns) == "Speaker 2"   # more overlap with second
-    assert speaker_for(20, 21, turns) == "Speaker 2"   # nearest when no overlap
+    assert speaker_for(9.3, 9.6, turns) == "Speaker 2"  # nearest turn, within 1 s
+    assert speaker_for(20, 21, turns) == "Unknown"      # too far to guess
     words = [Word(1, 2, "a"), Word(6, 7, "b")]
     assign_speakers(words, turns)
     assert [x.speaker for x in words] == ["Speaker 1", "Speaker 2"]
@@ -143,3 +144,41 @@ def test_qwen_language_names():
     assert _qwen_language("en") == "English"
     assert _qwen_language("english") == "English"
     assert _qwen_language("") is None
+
+
+def _cr(text):
+    words = [Word(float(i), i + 0.5, t) for i, t in enumerate(text.split())]
+    return ChunkResult(text, words)
+
+
+def test_hotword_merge_takes_only_vocab_fixes():
+    from whisperplus.asr import hotword_form, merge_hotword_result
+    vocab = ["Kokrobitey", "CHEMSA", "Psalms"]
+    assert hotword_form("CHEMSA") == "Chemsa"
+    # the vocabulary fix is taken, with the hotword decode's timing
+    m, n = merge_hotword_result(_cr("church meets in Kakrobiti every Sunday."),
+                                _cr("church meets in Kokrobitey every Sunday."), vocab)
+    assert m.text == "church meets in Kokrobitey every Sunday." and n == 1
+    # a repeated boosted word is NOT taken (seen in testing)
+    m, n = merge_hotword_result(_cr("will read from Psalms."),
+                                _cr("will read from Psalms from the Psalms of Psalms."), vocab)
+    assert m.text == "will read from Psalms." and n == 0
+    # words dropped by beam search are kept from the plain decode
+    m, n = merge_hotword_result(_cr("University of Canyon Comp chips in Kakrobiti today"),
+                                _cr("University of Canada Kokrobitey today"), vocab)
+    assert "Canyon Comp chips" in m.text and "Kokrobitey" in m.text
+    # nothing gained: plain is returned unchanged
+    plain = _cr("hello world")
+    assert merge_hotword_result(plain, _cr("hello there"), vocab) == (plain, 0)
+
+
+def test_vocab_fix_case():
+    from whisperplus.vocab import fix_case, fix_text
+    vocab = ["CHEMSA", "Legon", "Balme Library"]
+    assert fix_text("the chemsa team at legon met at the balme library.", vocab) == \
+        "the CHEMSA team at Legon met at the Balme Library."
+    # never touches parts of longer words
+    assert fix_text("Legonian legons", vocab) == "Legonian legons"
+    seg = Segment(0, 1, "Chemsa, hi", None, [Word(0, 1, "Chemsa,"), Word(1, 2, "hi")])
+    fix_case([seg], seg.words, vocab)
+    assert seg.text == "CHEMSA, hi" and seg.words[0].text == "CHEMSA,"

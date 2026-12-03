@@ -13,6 +13,7 @@ Two engines:
 """
 from __future__ import annotations
 
+import bisect
 from typing import Optional
 
 import numpy as np
@@ -128,27 +129,52 @@ def overlap(a0: float, a1: float, b0: float, b1: float) -> float:
     return max(0.0, min(a1, b1) - max(a0, b0))
 
 
-def speaker_for(start: float, end: float, turns: list[SpeakerTurn]) -> Optional[str]:
-    """Pick the speaker whose turns overlap [start, end] the most.
+UNKNOWN = "Unknown"
 
-    If nothing overlaps (a word in a gap between turns), fall back to the
-    nearest turn in time.
+
+class TurnIndex:
+    """Turns sorted by start time, for fast "who was speaking at t?" lookups.
+
+    The old version scanned every turn for every word (2,000 words x 2,000
+    turns took ~1.2 s). Sorting once and using binary search (bisect) makes
+    each lookup look at only the few turns near that moment.
     """
-    if not turns:
-        return None
-    totals: dict[str, float] = {}
-    for t in turns:
-        o = overlap(start, end, t.start, t.end)
-        if o > 0:
-            totals[t.speaker] = totals.get(t.speaker, 0.0) + o
-    if totals:
-        return max(totals, key=totals.get)
-    mid = (start + end) / 2
-    nearest = min(turns, key=lambda t: min(abs(mid - t.start), abs(mid - t.end)))
-    return nearest.speaker
+
+    def __init__(self, turns: list[SpeakerTurn]):
+        self.turns = sorted(turns, key=lambda t: t.start)
+        self.starts = [t.start for t in self.turns]
+        self.max_len = max((t.end - t.start for t in self.turns), default=0.0)
+
+    def speaker_for(self, start: float, end: float, max_gap: float = 1.0) -> Optional[str]:
+        """Speaker with the most overlap with [start, end].
+
+        No overlap: the nearest turn, but only if it is within `max_gap`
+        seconds; further than that we say "Unknown" rather than guess.
+        """
+        if not self.turns:
+            return None
+        lo = bisect.bisect_left(self.starts, start - self.max_len - max_gap)
+        hi = bisect.bisect_right(self.starts, end + max_gap)
+        totals: dict[str, float] = {}
+        nearest, nearest_d = None, float("inf")
+        for t in self.turns[lo:hi]:
+            o = overlap(start, end, t.start, t.end)
+            if o > 0:
+                totals[t.speaker] = totals.get(t.speaker, 0.0) + o
+            d = 0.0 if o > 0 else min(abs(start - t.end), abs(t.start - end))
+            if d < nearest_d:
+                nearest, nearest_d = t.speaker, d
+        if totals:
+            return max(totals, key=totals.get)
+        return nearest if nearest_d <= max_gap else UNKNOWN
 
 
-def assign_speakers(words: list[Word], turns: list[SpeakerTurn]) -> None:
+def speaker_for(start: float, end: float, turns: list[SpeakerTurn], max_gap: float = 1.0) -> Optional[str]:
+    return TurnIndex(turns).speaker_for(start, end, max_gap)
+
+
+def assign_speakers(words: list[Word], turns: list[SpeakerTurn], max_gap: float = 1.0) -> None:
     """Stage 6 - label every word with a speaker, in place."""
+    index = TurnIndex(turns)
     for w in words:
-        w.speaker = speaker_for(w.start, w.end, turns)
+        w.speaker = index.speaker_for(w.start, w.end, max_gap)

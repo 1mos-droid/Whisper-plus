@@ -1,107 +1,134 @@
 # whisper-plus
 
-A free transcription pipeline that wraps the best open-weight speech models in the stages stock Whisper is missing. It runs entirely in the cloud on a free Colab or Kaggle GPU, so you don't need to install anything locally.
+A free transcription pipeline with speaker labels and custom vocabulary. It runs on a plain CPU (no GPU, no Hugging Face account) and also in the cloud on Colab or Kaggle, so you don't need to install anything locally.
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/1mos-droid/Whisper-plus/blob/main/notebooks/whisper_plus.ipynb)
 
-## Why it can beat Whisper
+## What it does
 
-On the Hugging Face Open ASR Leaderboard (Oct 2026), Whisper large-v3 averages about 7.2% word error rate. Qwen3-ASR-1.7B scores about 5.4% and Parakeet TDT 0.6B about 6%. The model is only one part of the gain, though. The stages around it matter just as much:
-
-| Stage | What it fixes |
+| Stage | What it's for |
 | --- | --- |
 | 1. Normalise (ffmpeg → 16 kHz mono) | Any format works: mp3, m4a, WhatsApp .opus, video |
-| 2. Voice activity detection (Silero) | No invented text during silence, music or applause |
+| 2. Voice activity detection (Silero) | Silence, music and applause are skipped, so the model can't invent text there |
 | 3. Chunking at pauses | Long recordings without memory errors, and no words cut in half |
-| 4. ASR (choose the model) | Better base accuracy than Whisper |
-| 5. Stitch + segment | Word timestamps on one timeline, grouped into readable sentences |
-| Diarization (pyannote) | Labels who spoke when |
-| 6. Merge speakers | Each word assigned to the speaker who was talking at that moment |
-| 7. LLM cleanup (optional) | Punctuation and the spelling of your names and terms, with guards against rewriting |
-| 8. Outputs | `.txt`, `.srt`, `.vtt`, `.json` |
+| 4. Speech recognition | Parakeet (default), Whisper or Qwen3-ASR, biased towards your vocabulary |
+| 5. Stitch + segment | Every chunk lands on one timeline as readable sentences; chunks without word timings are kept, marked approximate |
+| Diarization (runs in parallel) | Who spoke when. Built-in ONNX engine needs no account; pyannote optional |
+| 6. Merge speakers | Each word goes to the speaker talking at that moment, or "Unknown" if nobody was |
+| Vocabulary spelling | Your exact spelling and capitals: "Chemsa" → "CHEMSA" |
+| 7. LLM cleanup (optional) | Punctuation and capitals only. It can never add, remove or change a word |
+| 8. Outputs | `.txt`, `.srt`, `.vtt`, `.json` (the JSON keeps the model's raw text too) |
+
+## Measured results
+
+All numbers are word error rates (lower is better) on 7 **synthetic** test clips: computer voices, with added noise, music, applause, echo, a phone-quality voice note and Ghanaian names. Runs used 2 CPU cores.
+
+| Setup | All 7 clips | Names clip |
+| --- | --- | --- |
+| Stock Whisper large-v3 (`whisper-large-v3-onnx`) | 9.8% | 16.7% |
+| Parakeet (`parakeet-onnx`) | 10.2% | 21.4% |
+| Parakeet + vocabulary file | **8.0%** | **9.5%** |
+
+- **What made the difference:** the vocabulary file. With it, "Kakrobiti", "QAC" and "Molulo" became Kokrobitey, Kumesi and Mawulolo. It made no other clip worse.
+- **Caveat:** that vocabulary list was written knowing which names were in the clips. In real use it helps only with names you include.
+- **Where Whisper did better:** the echo and music clips, by small margins.
+- **Where Whisper did worse:** it invented a sentence in background chatter that nobody said.
+- **Speed:** Whisper large-v3 took about 9× longer on CPU.
+
+Synthetic voices are far easier than real lectures, so **these numbers don't show it beats Whisper on real Ghanaian audio**. Only your own benchmark (below) can show that.
+
+**Reliability checks that pass:**
+- A 10-minute two-speaker file: 0% error, no segment given the wrong speaker, about 1.9 GB peak RAM.
+- 20 seconds of music and applause: no invented text.
+- A silent file: marked "no speech" without calling the model.
+- A corrupt file in a batch: reported clearly, and the other files still processed.
+- Files with the same name (`talk.wav`, `talk.mp3`): separate outputs.
+
+The full list is in `tests/test_reliability.py`.
 
 ## Use it (no install)
 
 1. Click **Open in Colab** above.
-2. Set *Runtime → Change runtime type → T4 GPU*.
-3. Run the cells in order: pick a model, upload audio, and download the transcripts.
+2. Run the cells in order: install, settings, audio, transcribe, download.
 
-On Kaggle, use *File → Import notebook*, paste this repo's notebook URL, and turn on the GPU.
+The default model runs on CPU, so the GPU is optional. On Kaggle, use *File → Import notebook* with this repo's notebook URL.
 
 ## Models
 
-| Name | Model | Notes |
+| Name | Status | Notes |
 | --- | --- | --- |
-| `parakeet-onnx` (default) | Parakeet TDT 0.6B v2, ONNX int8 | **Tested.** Light install, ~6-10x real time on 2 CPU cores, no GPU needed |
-| `parakeet-v3-onnx` | Parakeet TDT 0.6B v3, ONNX int8 | 25 European languages |
-| `parakeet` | nvidia/parakeet-tdt-0.6b-v2 via NeMo | Same model, faster on GPU, heavy install |
-| `parakeet-v3` | nvidia/parakeet-tdt-0.6b-v3 via NeMo | 25 European languages |
-| `qwen3-asr` | Qwen/Qwen3-ASR-1.7B | Most accurate option here; needs a GPU |
-| `qwen3-asr-0.6b` | Qwen/Qwen3-ASR-0.6B | Lighter Qwen |
-| `whisper-large-v3` | Whisper via faster-whisper | **The baseline to beat** |
-| `whisper-turbo` | large-v3-turbo | Faster Whisper |
-| `nemo:<id>`, `qwen:<id>`, `whisper:<id>` | any compatible checkpoint | e.g. your own fine-tune later |
+| `parakeet-onnx` (default) | **Tested** | Parakeet TDT 0.6B v2 (English), int8 ONNX. Light install, CPU, vocabulary boosting |
+| `parakeet-v3-onnx` | Tested (install) | 25 European languages |
+| `whisper-large-v3-onnx` | **Tested** | Stock Whisper large-v3 on CPU: the baseline to compare against. Slow |
+| `whisper-turbo-onnx` | Untested | Faster Whisper on CPU |
+| `parakeet`, `parakeet-v3` | Experimental | Same models via NeMo, for GPU. Heavy install |
+| `qwen3-asr`, `qwen3-asr-0.6b` | Experimental | Needs a GPU; uses your vocabulary as context |
+| `whisper-large-v3`, `whisper-turbo` | Experimental | faster-whisper, GPU or CPU |
+| `nemo:<id>`, `qwen:<id>`, `whisper:<id>` | Experimental | Any compatible checkpoint, e.g. a future fine-tune |
 
-Check each model's licence on its model card before using it commercially.
+"Experimental" means the code targets each library's current API but hasn't run in a real GPU session yet. Check each model's licence on its model card before using it commercially.
 
 ## Command line
 
 ```bash
-whisperplus transcribe talk.mp3 --diarize --num-speakers 2 --formats txt,srt
-whisperplus transcribe talk.mp3 --model qwen3-asr --diarize --vocab vocab.txt
-whisperplus transcribe recordings/ --model parakeet --vocab vocab.txt --cleanup
-whisperplus eval --refs bench/refs --hyps outputs
-whisperplus benchmark --audio bench/audio --refs bench/refs --models whisper-large-v3,parakeet,qwen3-asr
+pip install "whisper-plus @ git+https://github.com/1mos-droid/Whisper-plus"
+whisperplus doctor                                   # check ffmpeg, packages, disk, models
+whisperplus transcribe talk.mp3 --diarize --vocab vocab.txt
+whisperplus transcribe recordings/ --diarize --num-speakers 2 --formats txt,srt --out run1
+whisperplus benchmark --audio bench/audio --refs bench/refs \
+    --models whisper-large-v3-onnx,parakeet-onnx --vocab vocab.txt
 ```
 
-`--diarize` uses the **onnx** engine by default: pyannote's segmentation model plus NVIDIA TitaNet voice embeddings, downloaded from GitHub. It needs no account and runs on CPU. For hard audio (many speakers, crosstalk), try `--diarize-engine pyannote`. That engine needs a free Hugging Face token in `HF_TOKEN`, and you must accept the terms on [pyannote/speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1). If it finds too few speakers, pass `--num-speakers N` or lower `--diarize-threshold`.
+**Batches are safe by default:**
+- Every input and setting is checked before any model loads.
+- Each input gets its own output name.
+- Existing outputs are never replaced without `--overwrite`.
+- A bad file doesn't stop the others, and the exit code is non-zero if any file failed.
 
-## What has been tested
+**Vocabulary file:** one name or term per line (see `vocab.example.txt`). With `parakeet-onnx` it decodes each chunk twice, normally and with your terms boosted, and takes only the vocabulary fixes from the boosted decode. That matters because boosting alone was seen both dropping unclear words and repeating common boosted words. Use `--vocab-boost` to tune the strength (default 3.0; 0 turns it off).
 
-These runs used `parakeet-onnx` with ONNX diarization on 2 CPU cores and 8 GB RAM, on synthetic two-voice recordings:
-
-| Test | Result |
-| --- | --- |
-| 30 s two-speaker .m4a with a 9 s silence | 0% WER; both speakers labelled correctly; silence skipped (no invented text) |
-| Same clip with pink noise and mains hum | 0% WER; speakers correct |
-| 10-minute file | 0.09% WER (1 word in 1,060); 0 of 81 segments mislabelled; 6x real time; 1.9 GB peak RAM |
-
-Synthetic voices are much easier than real recordings, so treat these as proof the pipeline works, not as accuracy claims. Your own benchmark (below) is the real test. The NeMo, Qwen3-ASR, faster-whisper and pyannote backends are written against those libraries' current APIs but haven't been run yet: their models download from Hugging Face, which the test environment couldn't reach. Run `WHISPERPLUS_RUN_MODELS=1 pytest -q tests/test_models.py` to repeat the real-model test.
+**Speaker labels:** `--diarize` uses the built-in ONNX engine (pyannote's segmentation model plus TitaNet voice embeddings, downloaded from GitHub, no account needed). If it finds the wrong number of speakers, pass `--num-speakers N` or adjust `--diarize-threshold`. For hard audio, `--diarize-engine pyannote` needs a free Hugging Face token (`HF_TOKEN`) and accepted terms on [pyannote/speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1).
 
 ## Proving it on your own audio
 
-Leaderboard scores come mostly from American and British English. The only number that counts for this project is WER on **your** recordings.
-
-1. Collect about 4 clips of around 5 minutes each: a lecture, a sermon, a voice note and a noisy meeting.
+1. Collect a few 2–5 minute clips: a lecture, a sermon, a WhatsApp voice note and a meeting. Include names, quiet voices and code-switching (Twi, Ewe) if you can. Get consent from the speakers.
 2. Type exactly what was said into `refs/<same name>.txt`.
-3. Run notebook section 8 (or `whisperplus benchmark`). Every run is appended to `results.csv`.
-4. Keep a model or setting only if it lowers WER. For example, test `--cleanup` both on and off.
+3. Run `whisperplus benchmark` (or notebook section 7) with `whisper-large-v3-onnx` and `parakeet-onnx`, with and without `--vocab`.
+   - Each run writes to a new folder, so old transcripts can't be scored by mistake.
+   - A clip a model fails on counts as 100% wrong.
+   - Every score is appended to `results.csv`.
 
 ## Code map
 
 ```
 whisperplus/
-  audio.py      1  ffmpeg normalise, load/save
-  vad.py        2  Silero VAD -> speech regions
+  audio.py      1  ffmpeg normalise (clear errors for corrupt files), load/save
+  vad.py        2  Silero VAD -> speech regions (sample-accurate)
   chunking.py   3  pack regions into <=25 s chunks, cut at pauses
-  asr.py        4  backends: NeMo (Parakeet), Qwen3-ASR, faster-whisper
-  segment.py    5  stitch chunk times, group words into segments
-  diarize.py    -  ONNX or pyannote diarization + speaker assignment (6)
-  downloads.py     fetches and caches ONNX models from GitHub
-  cleanup.py    7  LLM cleanup with safety guards
-  outputs.py    8  txt / srt / vtt / json writers
-  evaluate.py      WER scoring and the results log
-  pipeline.py      wires the stages together
-  cli.py           whisperplus command
-tests/          logic tests (no models needed): pytest -q
+  asr.py        4  backends: ONNX Parakeet/Whisper, NeMo, Qwen3-ASR, faster-whisper; hotword merge
+  segment.py    5  stitch chunk results (never drops a chunk), group words into segments
+  diarize.py    -  ONNX or pyannote diarization + indexed speaker assignment (6)
+  vocab.py         vocabulary file, exact spelling/case fixing
+  cleanup.py    7  LLM cleanup limited to punctuation, case and vocabulary
+  outputs.py    8  txt / srt / vtt / json, atomic writes, wrapped and escaped captions
+  evaluate.py      WER scoring (missing clips count), results log
+  downloads.py     model downloads: locked, retried, size-checked, atomic
+  pipeline.py      wires the stages; optional stages can fail without losing the transcript
+  cli.py           whisperplus command: transcribe, eval, benchmark, doctor
+tests/          pytest -q   (real models: WHISPERPLUS_RUN_MODELS=1 pytest -q tests/test_models.py)
 ```
 
-To add a model, write a class with `transcribe(chunks) -> list[ChunkResult]` in `asr.py` and register it in `ALIASES`.
+## Known limits
+
+- **Memory:** whole recordings are loaded into memory, about 230 MB per hour of audio on top of the models. Very long (3-hour or more) recordings with diarization are untested.
+- **Speed with vocabulary:** using a vocabulary roughly doubles recognition time on CPU, because each chunk is decoded twice.
+- **Approximate timings:** when a backend gives no word timings for a chunk, its text is kept but its subtitle times are spread evenly, marked `approx` in the JSON.
+- **No content checks on downloads:** models download from GitHub and are size-checked, but there are no published checksums to verify them against.
 
 ## Roadmap
 
-- [ ] Build the personal benchmark and record the Whisper baseline
-- [ ] Add NVIDIA Nemotron 3.5 Transcribe and Cohere Transcribe backends once their loading APIs are confirmed
+- [ ] Build the personal benchmark on real, consented Ghanaian audio and record the Whisper baseline
+- [ ] Test the GPU backends in a real Colab session; add a CI workflow that runs the tests on every push
+- [ ] Windowed processing for 3-hour+ recordings
 - [ ] Fine-tune the best model on Ghanaian-English audio
-- [ ] Live microphone transcription with a streaming model
-- [ ] Simple web or Qt front end
+- [ ] Live transcription and a simple UI, only after the above

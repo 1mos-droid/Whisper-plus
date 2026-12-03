@@ -27,6 +27,8 @@ def normalise(src: str | Path, out_dir: str | Path) -> Path:
     if shutil.which("ffmpeg") is None:
         raise RuntimeError("ffmpeg is not installed (Colab and Kaggle have it by default).")
     src = Path(src)
+    if not src.is_file():
+        raise FileNotFoundError(f"no such file: {src}")
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     dst = out_dir / f"{src.stem}.16k.wav"
@@ -35,7 +37,10 @@ def normalise(src: str | Path, out_dir: str | Path) -> Path:
         "-i", str(src), "-vn", "-ac", "1", "-ar", str(SAMPLE_RATE),
         "-c:a", "pcm_s16le", str(dst),
     ]
-    subprocess.run(cmd, check=True)
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0 or not dst.exists() or dst.stat().st_size <= 44:
+        why = (r.stderr.strip().splitlines() or ["no audio stream"])[-1]
+        raise RuntimeError(f"could not read {src.name} as audio (corrupt or unsupported?): {why}")
     return dst
 
 

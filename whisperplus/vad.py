@@ -49,6 +49,6 @@ def detect_speech(
         min_silence_duration_ms=min_silence_ms,
         speech_pad_ms=speech_pad_ms,
         max_speech_duration_s=max_speech_s,
-        return_seconds=True,
+        return_seconds=False,  # sample indices: exact, no rounding to 0.1 s
     )
-    return [(float(s["start"]), float(s["end"])) for s in stamps]
+    return [(s["start"] / SAMPLE_RATE, s["end"] / SAMPLE_RATE) for s in stamps]

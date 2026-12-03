@@ -51,60 +51,103 @@ def normalise(text: str) -> str:
 
 
 def score(reference: str, hypothesis: str) -> dict:
+    """WER for one clip.
+
+    A reference with no words (a silence-only clip) has no defined WER: we
+    report wer=None and count every hypothesis word as false speech instead.
+    """
     import jiwer
 
     ref, hyp = normalise(reference), normalise(hypothesis)
+    n_ref, n_hyp = len(ref.split()), len(hyp.split())
+    if n_ref == 0:
+        return {"wer": None, "substitutions": 0, "deletions": 0, "insertions": n_hyp,
+                "ref_words": 0, "false_speech": n_hyp, "status": "ok"}
+    if n_hyp == 0:
+        return {"wer": 100.0, "substitutions": 0, "deletions": n_ref, "insertions": 0,
+                "ref_words": n_ref, "false_speech": 0, "status": "ok"}
     out = jiwer.process_words(ref, hyp)
     return {
         "wer": round(out.wer * 100, 2),
         "substitutions": out.substitutions,
         "deletions": out.deletions,
         "insertions": out.insertions,
-        "ref_words": len(ref.split()),
+        "ref_words": n_ref,
+        "false_speech": 0,
+        "status": "ok",
     }
 
 
 def find_hypothesis(stem: str, hyps_dir: Path):
-    """Exact name first (sermon.txt), then sermon.<something>.txt.
+    """Exact name first (sermon.txt), then sermon_<ext>.txt (two inputs shared
+    the name 'sermon'), then sermon.<something>.txt.
 
     A plain prefix match is wrong: 'convo' would also match 'convo_long.txt'.
     """
     exact = hyps_dir / f"{stem}.txt"
     if exact.exists():
         return exact
+    from .cli import AUDIO_EXT
+    for ext in sorted(AUDIO_EXT):  # only talk_mp3.txt-style names, never talk_long.txt
+        cand = hyps_dir / f"{stem}_{ext.lstrip('.')}.txt"
+        if cand.exists():
+            return cand
     dotted = sorted(hyps_dir.glob(f"{stem}.*.txt"))
-    return dotted[0] if dotted else None
+    if len(dotted) == 1:
+        return dotted[0]
+    return None
 
 
 def score_dirs(refs_dir: str | Path, hyps_dir: str | Path) -> list[dict]:
-    """Pair every refs/<name>.txt with the hypothesis whose name starts with <name>."""
+    """Score every refs/<name>.txt against its transcript in hyps_dir.
+
+    Every reference counts. A clip with no transcript is NOT skipped: it is
+    scored as if nothing was transcribed (all words deleted) and flagged
+    "missing", so a model can't look better by failing on hard clips.
+    """
     refs_dir, hyps_dir = Path(refs_dir), Path(hyps_dir)
     rows = []
     for ref in sorted(refs_dir.glob("*.txt")):
-        hyp = find_hypothesis(ref.stem, hyps_dir)
+        ref_text = ref.read_text(encoding="utf-8")
+        hyp = find_hypothesis(ref.stem, hyps_dir) if hyps_dir.is_dir() else None
         if hyp is None:
-            print(f"  ! no hypothesis for {ref.name}")
-            continue
-        r = score(ref.read_text(encoding="utf-8"), hyp.read_text(encoding="utf-8"))
+            r = score(ref_text, "")
+            r["status"] = "missing"
+            print(f"  ! no transcript for {ref.name}: counted as 100% deleted")
+        else:
+            r = score(ref_text, hyp.read_text(encoding="utf-8"))
         rows.append({"file": ref.stem, **r})
     if rows:
         total_ref = sum(r["ref_words"] for r in rows)
-        errors = sum(r["substitutions"] + r["deletions"] + r["insertions"] for r in rows)
-        rows.append({"file": "ALL", "wer": round(errors / total_ref * 100, 2),
+        errors = sum(r["substitutions"] + r["deletions"] + r["insertions"]
+                     for r in rows if r["ref_words"] > 0)
+        rows.append({"file": "ALL",
+                     "wer": round(errors / total_ref * 100, 2) if total_ref else None,
                      "substitutions": sum(r["substitutions"] for r in rows),
                      "deletions": sum(r["deletions"] for r in rows),
-                     "insertions": sum(r["insertions"] for r in rows),
-                     "ref_words": total_ref})
+                     "insertions": sum(r["insertions"] for r in rows if r["ref_words"] > 0),
+                     "ref_words": total_ref,
+                     "false_speech": sum(r["false_speech"] for r in rows),
+                     "missing": sum(1 for r in rows if r["status"] == "missing"),
+                     "status": "ok"})
     return rows
 
 
 def print_table(rows: list[dict], title: str = "") -> None:
     if title:
         print(f"\n{title}")
-    print(f"{'file':<24}{'WER %':>8}{'sub':>6}{'del':>6}{'ins':>6}{'words':>8}")
+    print(f"{'file':<24}{'WER %':>8}{'sub':>6}{'del':>6}{'ins':>6}{'words':>8}  note")
     for r in rows:
-        print(f"{r['file']:<24}{r['wer']:>8.2f}{r['substitutions']:>6}"
-              f"{r['deletions']:>6}{r['insertions']:>6}{r['ref_words']:>8}")
+        wer = "n/a" if r["wer"] is None else f"{r['wer']:.2f}"
+        note = []
+        if r.get("status") == "missing":
+            note.append("MISSING transcript")
+        if r.get("missing"):
+            note.append(f"{r['missing']} missing")
+        if r.get("false_speech"):
+            note.append(f"{r['false_speech']} words in silence")
+        print(f"{r['file']:<24}{wer:>8}{r['substitutions']:>6}"
+              f"{r['deletions']:>6}{r['insertions']:>6}{r['ref_words']:>8}  {', '.join(note)}")
 
 
 def append_log(rows: list[dict], log_path: str | Path, model: str, settings: str = "") -> None:
@@ -114,8 +157,10 @@ def append_log(rows: list[dict], log_path: str | Path, model: str, settings: str
     with log_path.open("a", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         if new:
-            w.writerow(["date", "model", "settings", "file", "wer", "sub", "del", "ins", "ref_words"])
+            w.writerow(["date", "model", "settings", "file", "wer", "sub", "del", "ins",
+                        "ref_words", "false_speech", "status"])
         stamp = datetime.now().isoformat(timespec="minutes")
         for r in rows:
             w.writerow([stamp, model, settings, r["file"], r["wer"], r["substitutions"],
-                        r["deletions"], r["insertions"], r["ref_words"]])
+                        r["deletions"], r["insertions"], r["ref_words"],
+                        r.get("false_speech", 0), r.get("status", "ok")])

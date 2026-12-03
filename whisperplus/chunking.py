@@ -28,6 +28,8 @@ def plan_chunks(
     `max_gap` (long silences are dropped entirely, never transcribed).
     A single region longer than max_len is hard-split as a last resort.
     """
+    if not (max_len > 0 and max_len != float("inf")):
+        raise ValueError(f"max_len must be a positive number of seconds, got {max_len}")
     chunks: list[list[float]] = []
     for start, end in sorted(speech):
         # Last resort: split an over-long region into equal pieces.
@@ -41,7 +43,7 @@ def plan_chunks(
                 cur[1] = max(cur[1], end)
                 continue
         chunks.append([start, end])
-    return [(round(a, 3), round(b, 3)) for a, b in chunks]
+    return [(a, b) for a, b in chunks]  # keep full precision until export
 
 
 def cut(audio: np.ndarray, bounds: list[tuple[float, float]]) -> list[Chunk]:
