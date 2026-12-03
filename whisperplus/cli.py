@@ -38,6 +38,7 @@ def _config(a):
     return Config(model=a.model, device=a.device, language=a.language or None,
                   batch_size=a.batch_size, vad_threshold=a.vad_threshold,
                   max_chunk_s=a.max_chunk, diarize=a.diarize,
+                  diarize_engine=a.diarize_engine, diarize_threshold=a.diarize_threshold,
                   hf_token=a.hf_token or os.environ.get("HF_TOKEN"),
                   num_speakers=a.num_speakers, min_speakers=a.min_speakers,
                   max_speakers=a.max_speakers, cleanup=a.cleanup,
@@ -52,7 +53,11 @@ def _add_pipeline_args(p):
     p.add_argument("--batch-size", type=int, default=8)
     p.add_argument("--vad-threshold", type=float, default=0.5)
     p.add_argument("--max-chunk", type=float, default=25.0, help="max seconds per chunk")
-    p.add_argument("--diarize", action="store_true", help="label speakers (needs HF_TOKEN)")
+    p.add_argument("--diarize", action="store_true", help="label who spoke when")
+    p.add_argument("--diarize-engine", default="onnx", choices=["onnx", "pyannote"],
+                   help="onnx: no account needed; pyannote: needs HF_TOKEN")
+    p.add_argument("--diarize-threshold", type=float, default=0.5,
+                   help="onnx engine: lower finds more speakers")
     p.add_argument("--hf-token", default=None)
     p.add_argument("--num-speakers", type=int)
     p.add_argument("--min-speakers", type=int)

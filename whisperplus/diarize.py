@@ -4,8 +4,12 @@ pyannote turns short windows of audio into speaker embeddings (vectors that
 describe a voice), then clusters similar vectors together. Each cluster is a
 speaker. It runs on the full normalised audio, independently of the ASR.
 
-The pyannote models are free but gated: create a Hugging Face account,
-accept the terms on the model page, and pass a read token (HF_TOKEN).
+Two engines:
+  * onnx (default): sherpa-onnx with pyannote's segmentation model and TitaNet
+    embeddings. Downloads from GitHub, needs no account, runs on CPU.
+  * pyannote: the full pyannote.audio pipeline. The models are free but gated:
+    create a Hugging Face account, accept the terms on the model page and pass
+    a read token (HF_TOKEN).
 """
 from __future__ import annotations
 
@@ -40,10 +44,54 @@ def _load_pipeline(token: Optional[str]):
         f"and set HF_TOKEN. Last error: {last_err}")
 
 
-def diarize(audio: np.ndarray, token: Optional[str] = None,
+def diarize(audio: np.ndarray, engine: str = "onnx", token: Optional[str] = None,
             num_speakers: Optional[int] = None,
             min_speakers: Optional[int] = None,
-            max_speakers: Optional[int] = None) -> list[SpeakerTurn]:
+            max_speakers: Optional[int] = None,
+            threshold: float = 0.5) -> list[SpeakerTurn]:
+    """engine='onnx'     : no account or token; CPU; good for 2-4 clear speakers.
+       engine='pyannote' : pyannote's full pipeline; usually more accurate on hard
+                           audio (many speakers, crosstalk); needs HF_TOKEN.
+    """
+    if engine == "onnx":
+        return diarize_onnx(audio, num_speakers=num_speakers, threshold=threshold)
+    return diarize_pyannote(audio, token, num_speakers, min_speakers, max_speakers)
+
+
+def diarize_onnx(audio: np.ndarray, num_speakers: Optional[int] = None,
+                 threshold: float = 0.5) -> list[SpeakerTurn]:
+    """pyannote's segmentation model + NVIDIA TitaNet voice embeddings, in ONNX.
+
+    1. segmentation finds short stretches where one voice is active
+    2. TitaNet turns each stretch into a voice "fingerprint" vector
+    3. clustering groups similar fingerprints; each group is a speaker
+       (threshold: lower = more speakers; or fix num_speakers if you know it)
+    """
+    import sherpa_onnx
+
+    from .downloads import fetch
+
+    seg = fetch("pyannote-seg-3.0") / "model.onnx"
+    emb = fetch("titanet-small")
+    cfg = sherpa_onnx.OfflineSpeakerDiarizationConfig(
+        segmentation=sherpa_onnx.OfflineSpeakerSegmentationModelConfig(
+            pyannote=sherpa_onnx.OfflineSpeakerSegmentationPyannoteModelConfig(model=str(seg))),
+        embedding=sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=str(emb)),
+        clustering=sherpa_onnx.FastClusteringConfig(
+            num_clusters=num_speakers or -1, threshold=threshold),
+        min_duration_on=0.3, min_duration_off=0.5)
+    if not cfg.validate():
+        raise RuntimeError("Invalid ONNX diarization config (model files missing?)")
+    sd = sherpa_onnx.OfflineSpeakerDiarization(cfg)
+    result = sd.process(audio).sort_by_start_time()
+    turns = [SpeakerTurn(float(r.start), float(r.end), str(r.speaker)) for r in result]
+    return rename_speakers(turns)
+
+
+def diarize_pyannote(audio: np.ndarray, token: Optional[str] = None,
+                     num_speakers: Optional[int] = None,
+                     min_speakers: Optional[int] = None,
+                     max_speakers: Optional[int] = None) -> list[SpeakerTurn]:
     import torch
 
     pipe = _load_pipeline(token)
@@ -53,7 +101,10 @@ def diarize(audio: np.ndarray, token: Optional[str] = None,
                                      max_speakers=max_speakers).items() if v}
     waveform = torch.from_numpy(audio).unsqueeze(0)  # shape (channels, samples)
     out = pipe({"waveform": waveform, "sample_rate": SAMPLE_RATE}, **kwargs)
-    annotation = getattr(out, "speaker_diarization", out)  # v4 wraps the result
+    # pyannote 4 returns several views; the "exclusive" one has no overlapping
+    # turns, which is what you want when assigning each word to one speaker.
+    annotation = (getattr(out, "exclusive_speaker_diarization", None)
+                  or getattr(out, "speaker_diarization", out))
     turns = [SpeakerTurn(float(seg.start), float(seg.end), str(label))
              for seg, _, label in annotation.itertracks(yield_label=True)]
     return rename_speakers(turns)

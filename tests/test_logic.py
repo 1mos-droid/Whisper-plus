@@ -94,3 +94,52 @@ def test_wer_normalisation():
     assert normalise("[00:00:01] Speaker 1: I have 10 Cedis!") == "i have ten cedis"
     r = score("the quick brown fox", "the quick brown fox jumps")
     assert r["insertions"] == 1 and r["wer"] == 25.0
+
+
+# --- regression tests for bugs found while testing with real models ---
+
+def test_tokens_to_words_parakeet_style():
+    from whisperplus.asr import tokens_to_words
+    toks = [" G", "ood", " m", "or", "ning", " every", "one", ","]
+    starts = [0.16, 0.32, 0.4, 0.48, 0.64, 0.8, 1.04, 1.2]
+    durs = [0.16, 0.08, 0.08, 0.16, 0.16, 0.24, 0.16, 0.24]
+    words = tokens_to_words(toks, starts, durs)
+    assert [w.text for w in words] == ["Good", "morning", "everyone,"]
+    assert words[0].start == 0.16 and words[-1].end == 1.44
+
+
+def test_restore_punctuation_for_bare_aligner_words():
+    # Qwen3-ForcedAligner gives bare words; the text has the punctuation.
+    from whisperplus.segment import restore_punctuation
+    words = [Word(0, 1, "the"), Word(1, 2, "lord"), Word(2, 3, "is"), Word(3, 4, "my"),
+             Word(4, 5, "shepherd"), Word(5, 6, "amen")]
+    restore_punctuation("The Lord is my shepherd. Amen!", words)
+    assert join_words(words) == "The Lord is my shepherd. Amen!"
+    # sentences now split correctly
+    assert len(group_words(words, min_len=0.5)) == 2
+
+
+def test_restore_punctuation_skips_missing_words():
+    from whisperplus.segment import restore_punctuation
+    words = [Word(0, 1, "hello"), Word(1, 2, "world")]
+    restore_punctuation("Hello, um, world.", words)
+    assert [w.text for w in words] == ["Hello,", "world."]
+
+
+def test_eval_pairs_exact_names(tmp_path):
+    # 'convo' must not be scored against 'convo_long.txt'
+    from whisperplus.evaluate import score_dirs
+    refs, hyps = tmp_path / "refs", tmp_path / "hyps"
+    refs.mkdir(); hyps.mkdir()
+    (refs / "convo.txt").write_text("hello world")
+    (hyps / "convo_long.txt").write_text("hello world " * 20)
+    (hyps / "convo.txt").write_text("hello world")
+    rows = score_dirs(refs, hyps)
+    assert rows[0]["file"] == "convo" and rows[0]["wer"] == 0.0
+
+
+def test_qwen_language_names():
+    from whisperplus.asr import _qwen_language
+    assert _qwen_language("en") == "English"
+    assert _qwen_language("english") == "English"
+    assert _qwen_language("") is None

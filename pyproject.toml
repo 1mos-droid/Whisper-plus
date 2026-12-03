@@ -16,13 +16,15 @@ dependencies = [
     "torch",
     "silero-vad>=5.1",
     "jiwer>=3.0",
+    "sherpa-onnx>=1.12",   # parakeet-onnx and token-free diarization
 ]
 
 [project.optional-dependencies]
 parakeet = ["nemo_toolkit[asr]>=2.2"]
 qwen = ["qwen-asr"]
 whisper = ["faster-whisper>=1.1"]
-diarize = ["pyannote.audio>=3.3"]
+pyannote = ["pyannote.audio>=3.3"]
+diarize = []  # kept so older install commands still work; onnx diarization is built in
 cleanup = ["transformers>=4.45", "accelerate"]
 dev = ["pytest"]
 

@@ -29,6 +29,8 @@ class Config:
     max_chunk_s: float = 25.0
     # diarization
     diarize: bool = False
+    diarize_engine: str = "onnx"          # "onnx" (no token) or "pyannote"
+    diarize_threshold: float = 0.5
     hf_token: Optional[str] = None
     num_speakers: Optional[int] = None
     min_speakers: Optional[int] = None
@@ -90,8 +92,9 @@ class Transcriber:
         turns = []
         if cfg.diarize:
             s = clock()
-            turns = diarize(audio, token=cfg.hf_token, num_speakers=cfg.num_speakers,
-                            min_speakers=cfg.min_speakers, max_speakers=cfg.max_speakers)
+            turns = diarize(audio, engine=cfg.diarize_engine, token=cfg.hf_token,
+                            num_speakers=cfg.num_speakers, min_speakers=cfg.min_speakers,
+                            max_speakers=cfg.max_speakers, threshold=cfg.diarize_threshold)
             t["diarize"] = clock() - s
             n = len({x.speaker for x in turns})
             log(f"[*] diarization found {n} speakers in {t['diarize']:.1f}s")

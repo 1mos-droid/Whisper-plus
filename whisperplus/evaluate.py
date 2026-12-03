@@ -64,16 +64,28 @@ def score(reference: str, hypothesis: str) -> dict:
     }
 
 
+def find_hypothesis(stem: str, hyps_dir: Path):
+    """Exact name first (sermon.txt), then sermon.<something>.txt.
+
+    A plain prefix match is wrong: 'convo' would also match 'convo_long.txt'.
+    """
+    exact = hyps_dir / f"{stem}.txt"
+    if exact.exists():
+        return exact
+    dotted = sorted(hyps_dir.glob(f"{stem}.*.txt"))
+    return dotted[0] if dotted else None
+
+
 def score_dirs(refs_dir: str | Path, hyps_dir: str | Path) -> list[dict]:
     """Pair every refs/<name>.txt with the hypothesis whose name starts with <name>."""
     refs_dir, hyps_dir = Path(refs_dir), Path(hyps_dir)
     rows = []
     for ref in sorted(refs_dir.glob("*.txt")):
-        matches = sorted(hyps_dir.glob(f"{ref.stem}*.txt"))
-        if not matches:
+        hyp = find_hypothesis(ref.stem, hyps_dir)
+        if hyp is None:
             print(f"  ! no hypothesis for {ref.name}")
             continue
-        r = score(ref.read_text(encoding="utf-8"), matches[0].read_text(encoding="utf-8"))
+        r = score(ref.read_text(encoding="utf-8"), hyp.read_text(encoding="utf-8"))
         rows.append({"file": ref.stem, **r})
     if rows:
         total_ref = sum(r["ref_words"] for r in rows)

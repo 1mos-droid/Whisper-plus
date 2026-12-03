@@ -32,8 +32,10 @@ On Kaggle, use *File → Import notebook*, paste this repo's notebook URL, and t
 
 | Name | Model | Notes |
 | --- | --- | --- |
-| `parakeet` (default) | nvidia/parakeet-tdt-0.6b-v2 | English, fast, word timestamps |
-| `parakeet-v3` | nvidia/parakeet-tdt-0.6b-v3 | 25 European languages |
+| `parakeet-onnx` (default) | Parakeet TDT 0.6B v2, ONNX int8 | **Tested.** Light install, ~6-10x real time on 2 CPU cores, no GPU needed |
+| `parakeet-v3-onnx` | Parakeet TDT 0.6B v3, ONNX int8 | 25 European languages |
+| `parakeet` | nvidia/parakeet-tdt-0.6b-v2 via NeMo | Same model, faster on GPU, heavy install |
+| `parakeet-v3` | nvidia/parakeet-tdt-0.6b-v3 via NeMo | 25 European languages |
 | `qwen3-asr` | Qwen/Qwen3-ASR-1.7B | Most accurate option here; needs a GPU |
 | `qwen3-asr-0.6b` | Qwen/Qwen3-ASR-0.6B | Lighter Qwen |
 | `whisper-large-v3` | Whisper via faster-whisper | **The baseline to beat** |
@@ -45,13 +47,26 @@ Check each model's licence on its model card before using it commercially.
 ## Command line
 
 ```bash
-whisperplus transcribe talk.mp3 --model qwen3-asr --diarize --num-speakers 2 --formats txt,srt
+whisperplus transcribe talk.mp3 --diarize --num-speakers 2 --formats txt,srt
+whisperplus transcribe talk.mp3 --model qwen3-asr --diarize --vocab vocab.txt
 whisperplus transcribe recordings/ --model parakeet --vocab vocab.txt --cleanup
 whisperplus eval --refs bench/refs --hyps outputs
 whisperplus benchmark --audio bench/audio --refs bench/refs --models whisper-large-v3,parakeet,qwen3-asr
 ```
 
-`--diarize` needs a free Hugging Face token in `HF_TOKEN`, and you must accept the terms on [pyannote/speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1).
+`--diarize` uses the **onnx** engine by default: pyannote's segmentation model plus NVIDIA TitaNet voice embeddings, downloaded from GitHub. It needs no account and runs on CPU. For hard audio (many speakers, crosstalk), try `--diarize-engine pyannote`. That engine needs a free Hugging Face token in `HF_TOKEN`, and you must accept the terms on [pyannote/speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1). If it finds too few speakers, pass `--num-speakers N` or lower `--diarize-threshold`.
+
+## What has been tested
+
+These runs used `parakeet-onnx` with ONNX diarization on 2 CPU cores and 8 GB RAM, on synthetic two-voice recordings:
+
+| Test | Result |
+| --- | --- |
+| 30 s two-speaker .m4a with a 9 s silence | 0% WER; both speakers labelled correctly; silence skipped (no invented text) |
+| Same clip with pink noise and mains hum | 0% WER; speakers correct |
+| 10-minute file | 0.09% WER (1 word in 1,060); 0 of 81 segments mislabelled; 6x real time; 1.9 GB peak RAM |
+
+Synthetic voices are much easier than real recordings, so treat these as proof the pipeline works, not as accuracy claims. Your own benchmark (below) is the real test. The NeMo, Qwen3-ASR, faster-whisper and pyannote backends are written against those libraries' current APIs but haven't been run yet: their models download from Hugging Face, which the test environment couldn't reach. Run `WHISPERPLUS_RUN_MODELS=1 pytest -q tests/test_models.py` to repeat the real-model test.
 
 ## Proving it on your own audio
 
@@ -71,7 +86,8 @@ whisperplus/
   chunking.py   3  pack regions into <=25 s chunks, cut at pauses
   asr.py        4  backends: NeMo (Parakeet), Qwen3-ASR, faster-whisper
   segment.py    5  stitch chunk times, group words into segments
-  diarize.py    -  pyannote + speaker assignment (6)
+  diarize.py    -  ONNX or pyannote diarization + speaker assignment (6)
+  downloads.py     fetches and caches ONNX models from GitHub
   cleanup.py    7  LLM cleanup with safety guards
   outputs.py    8  txt / srt / vtt / json writers
   evaluate.py      WER scoring and the results log

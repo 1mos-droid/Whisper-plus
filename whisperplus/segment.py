@@ -9,6 +9,8 @@ We start a new segment when:
 """
 from __future__ import annotations
 
+import re
+
 from .types import Chunk, ChunkResult, Segment, Word
 
 SENTENCE_END = (".", "?", "!")
@@ -28,9 +30,37 @@ def stitch(chunks: list[Chunk], results: list[ChunkResult]) -> tuple[list[Word],
         shifted = [Word(start=round(c.start + w.start, 3),
                         end=round(c.start + w.end, 3), text=w.text)
                    for w in r.words if w.text]
+        restore_punctuation(r.text, shifted)
         words.extend(shifted)
         fallback.append(Segment(start=c.start, end=c.end, text=r.text, words=shifted))
     return words, fallback
+
+
+def _bare(s: str) -> str:
+    return re.sub(r"[^\w']", "", s.lower())
+
+
+def restore_punctuation(text: str, words: list[Word], lookahead: int = 6) -> None:
+    """Copy punctuation and capitals from the chunk text onto its words, in place.
+
+    Some aligners (Qwen3-ForcedAligner) return bare words like "lord", while
+    the text says "Lord,". Segments are built from words, so without this the
+    transcript would lose its punctuation and sentence breaks. We walk both
+    sequences together and, where the bare forms match, take the text's token.
+    """
+    tokens = text.split()
+    if len(tokens) < 2 or not words:  # no spaces (e.g. Chinese): leave as is
+        return
+    j = 0
+    for w in words:
+        target = _bare(w.text)
+        if not target:
+            continue
+        for k in range(j, min(j + lookahead, len(tokens))):
+            if _bare(tokens[k]) == target:
+                w.text = tokens[k]
+                j = k + 1
+                break
 
 
 def group_words(words: list[Word], max_pause: float = 1.0, max_len: float = 15.0,
