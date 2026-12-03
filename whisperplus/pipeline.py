@@ -20,7 +20,7 @@ from .types import Transcript
 
 @dataclass
 class Config:
-    model: str = "parakeet"
+    model: str = "parakeet-onnx"
     device: str = "auto"
     language: Optional[str] = "en"
     batch_size: int = 8

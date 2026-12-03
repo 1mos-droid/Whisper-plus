@@ -5,7 +5,7 @@ Quick use from Python:
     from whisperplus.pipeline import Config, Transcriber
     from whisperplus.outputs import write_all
 
-    tr = Transcriber(Config(model="parakeet", diarize=False))
+    tr = Transcriber(Config(model="parakeet-onnx", diarize=True))
     t = tr.transcribe("talk.mp3")
     write_all(t, "outputs", ["txt", "srt"])
 """

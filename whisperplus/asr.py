@@ -267,4 +267,16 @@ def resolve(name: str) -> tuple[str, str]:
 
 def load_backend(name: str, device: str = "auto", **kwargs):
     kind, model_id = resolve(name)
-    return _BACKENDS[kind](model_id, device=device, **kwargs)
+    try:
+        return _BACKENDS[kind](model_id, device=device, **kwargs)
+    except ModuleNotFoundError as e:
+        extra = _EXTRAS.get(kind)
+        if extra is None:
+            raise
+        raise ModuleNotFoundError(
+            f"Model '{name}' needs extra packages ({e.name} is missing). Install them with:\n"
+            f'  pip install "whisper-plus[{extra}] @ git+https://github.com/1mos-droid/Whisper-plus"'
+        ) from e
+
+
+_EXTRAS = {"nemo": "parakeet", "qwen": "qwen", "whisper": "whisper"}

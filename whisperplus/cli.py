@@ -1,6 +1,6 @@
 """Command line interface.
 
-    whisperplus transcribe talk.mp3 --model parakeet --diarize --formats txt,srt
+    whisperplus transcribe talk.mp3 --diarize --formats txt,srt
     whisperplus eval --refs bench/refs --hyps outputs
     whisperplus benchmark --audio bench/audio --refs bench/refs \\
         --models whisper-large-v3,parakeet,qwen3-asr
@@ -47,7 +47,7 @@ def _config(a):
 
 
 def _add_pipeline_args(p):
-    p.add_argument("--model", default="parakeet", help="see whisperplus/asr.py for names")
+    p.add_argument("--model", default="parakeet-onnx", help="see whisperplus/asr.py for names")
     p.add_argument("--device", default="auto", choices=["auto", "cuda", "cpu"])
     p.add_argument("--language", default="en", help="e.g. en; empty string = auto-detect")
     p.add_argument("--batch-size", type=int, default=8)
@@ -143,7 +143,7 @@ def main(argv=None):
     b = sub.add_parser("benchmark", help="compare several models on your benchmark")
     b.add_argument("--audio", required=True, help="folder of benchmark audio")
     b.add_argument("--refs", required=True, help="folder of reference .txt files")
-    b.add_argument("--models", default="whisper-large-v3,parakeet")
+    b.add_argument("--models", default="whisper-large-v3,parakeet-onnx")
     b.add_argument("--out", default="bench_out")
     b.add_argument("--log", default="results.csv")
     _add_pipeline_args(b)

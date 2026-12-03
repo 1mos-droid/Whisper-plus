@@ -25,7 +25,12 @@ PIPELINES = ["pyannote/speaker-diarization-community-1",  # pyannote.audio 4.x
 
 
 def _load_pipeline(token: Optional[str]):
-    from pyannote.audio import Pipeline
+    try:
+        from pyannote.audio import Pipeline
+    except ModuleNotFoundError as e:
+        raise ModuleNotFoundError(
+            "The pyannote engine needs: pip install \"whisper-plus[pyannote] @ "
+            "git+https://github.com/1mos-droid/Whisper-plus\" (or use --diarize-engine onnx)") from e
 
     last_err = None
     for name in PIPELINES:
