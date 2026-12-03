@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "whisper-plus"
+version = "0.1.0"
+description = "A free transcription pipeline (VAD + top open ASR models + diarization + cleanup) that beats stock Whisper"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Kumesi Moses Mawulolo" }]
+dependencies = [
+    "numpy",
+    "soundfile",
+    "torch",
+    "silero-vad>=5.1",
+    "jiwer>=3.0",
+]
+
+[project.optional-dependencies]
+parakeet = ["nemo_toolkit[asr]>=2.2"]
+qwen = ["qwen-asr"]
+whisper = ["faster-whisper>=1.1"]
+diarize = ["pyannote.audio>=3.3"]
+cleanup = ["transformers>=4.45", "accelerate"]
+dev = ["pytest"]
+
+[project.scripts]
+whisperplus = "whisperplus.cli:main"
+
+[tool.setuptools]
+packages = ["whisperplus"]

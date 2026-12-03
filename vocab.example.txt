@@ -1,0 +1,8 @@
+# One term per line. Used as Whisper's prompt and by --cleanup.
+Legon
+Kokrobitey
+CHEMSA
+LucidLabs
+Psalms
+Corinthians
+PHYS 345

@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+.whisperplus_cache/
+outputs/
+bench_out/
+audio/
+transcripts.zip
+results.csv
+.env
