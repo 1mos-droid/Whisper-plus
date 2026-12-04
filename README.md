@@ -12,30 +12,33 @@ A free transcription pipeline with speaker labels and custom vocabulary. It runs
 | 2. Voice activity detection (Silero) | Silence, music and applause are skipped, so the model can't invent text there |
 | 3. Chunking at pauses | Long recordings without memory errors, and no words cut in half |
 | 4. Speech recognition | Parakeet (default), Whisper or Qwen3-ASR, biased towards your vocabulary |
-| 5. Stitch + segment | Every chunk lands on one timeline as readable sentences; chunks without word timings are kept, marked approximate |
+| 5. Stitch + segment | Every recognised word lands on one timeline as readable sentences. Words with no timestamp are kept with an estimated time, marked `approx` |
 | Diarization (runs in parallel) | Who spoke when. Built-in ONNX engine needs no account; pyannote optional |
 | 6. Merge speakers | Each word goes to the speaker talking at that moment, or "Unknown" if nobody was |
 | Vocabulary spelling | Your exact spelling and capitals: "Chemsa" → "CHEMSA" |
-| 7. LLM cleanup (optional) | Punctuation and capitals only. It can never add, remove or change a word |
+| 7. LLM cleanup (optional) | Punctuation and capitals only. It can never add, remove or change a word, and numbers and signs are protected ("1.5" never becomes "15") |
 | 8. Outputs | `.txt`, `.srt`, `.vtt`, `.json` (the JSON keeps the model's raw text too) |
 
 ## Measured results
 
-All numbers are word error rates (lower is better) on 7 **synthetic** test clips: computer voices, with added noise, music, applause, echo, a phone-quality voice note and Ghanaian names. Runs used 2 CPU cores.
+Two scores on 7 **synthetic** test clips (computer voices with noise, music, applause, echo, a phone-quality voice note and Ghanaian names; 2 CPU cores):
 
-| Setup | All 7 clips | Names clip |
+- **WER** (word error rate): lower is better.
+- **Terms**: how many of the 13 glossary names spoken in the clips came out exactly right.
+
+| Setup | WER | Terms right |
 | --- | --- | --- |
-| Stock Whisper large-v3 (`whisper-large-v3-onnx`) | 9.8% | 16.7% |
-| Parakeet (`parakeet-onnx`) | 10.2% | 21.4% |
-| Parakeet + vocabulary file | **8.0%** | **9.5%** |
+| Parakeet (`parakeet-onnx`) | 10.2% | 0 / 13 |
+| Parakeet + vocabulary file | **8.0%** | **5 / 13** |
+| Whisper large-v3 inside this pipeline (`whisper-large-v3-onnx`) | 8.7% | 1 / 13 |
 
-- **What made the difference:** the vocabulary file. With it, "Kakrobiti", "QAC" and "Molulo" became Kokrobitey, Kumesi and Mawulolo. It made no other clip worse.
-- **Caveat:** that vocabulary list was written knowing which names were in the clips. In real use it helps only with names you include.
-- **Where Whisper did better:** the echo and music clips, by small margins.
-- **Where Whisper did worse:** it invented a sentence in background chatter that nobody said.
-- **Speed:** Whisper large-v3 took about 9× longer on CPU.
+Read these with three caveats:
 
-Synthetic voices are far easier than real lectures, so **these numbers don't show it beats Whisper on real Ghanaian audio**. Only your own benchmark (below) can show that.
+- **The Whisper row isn't stock Whisper.** It ran through this pipeline's silence removal and chunking. Unmodified Whisper still needs its own run.
+- **The vocabulary list wasn't frozen.** It was written knowing which names were in the clips, so the gain is an upper bound. For a fair test, freeze the glossary before anyone reads the reference transcripts.
+- **Even with the vocabulary, 8 of 13 names were wrong,** all in the echo, background-chatter and voice-note clips. Names in hard audio are the main open problem.
+
+Synthetic voices are far easier than real lectures, so **none of this shows the tool beats Whisper on real Ghanaian audio**. Only your own benchmark (below) can show that.
 
 **Reliability checks that pass:**
 - A 10-minute two-speaker file: 0% error, no segment given the wrong speaker, about 1.9 GB peak RAM.
@@ -43,6 +46,8 @@ Synthetic voices are far easier than real lectures, so **these numbers don't sho
 - A silent file: marked "no speech" without calling the model.
 - A corrupt file in a batch: reported clearly, and the other files still processed.
 - Files with the same name (`talk.wav`, `talk.mp3`): separate outputs.
+- Words with no timestamp: kept, with an estimated time.
+- Cleanup: can't change numbers ("1.5" stays "1.5").
 
 The full list is in `tests/test_reliability.py`.
 
@@ -59,7 +64,7 @@ The default model runs on CPU, so the GPU is optional. On Kaggle, use *File → 
 | --- | --- | --- |
 | `parakeet-onnx` (default) | **Tested** | Parakeet TDT 0.6B v2 (English), int8 ONNX. Light install, CPU, vocabulary boosting |
 | `parakeet-v3-onnx` | Tested (install) | 25 European languages |
-| `whisper-large-v3-onnx` | **Tested** | Stock Whisper large-v3 on CPU: the baseline to compare against. Slow |
+| `whisper-large-v3-onnx` | **Tested** | Whisper large-v3 on CPU, run inside this pipeline (not stock Whisper). Slow |
 | `whisper-turbo-onnx` | Untested | Faster Whisper on CPU |
 | `parakeet`, `parakeet-v3` | Experimental | Same models via NeMo, for GPU. Heavy install |
 | `qwen3-asr`, `qwen3-asr-0.6b` | Experimental | Needs a GPU; uses your vocabulary as context |
@@ -91,12 +96,14 @@ whisperplus benchmark --audio bench/audio --refs bench/refs \
 
 ## Proving it on your own audio
 
-1. Collect a few 2–5 minute clips: a lecture, a sermon, a WhatsApp voice note and a meeting. Include names, quiet voices and code-switching (Twi, Ewe) if you can. Get consent from the speakers.
-2. Type exactly what was said into `refs/<same name>.txt`.
-3. Run `whisperplus benchmark` (or notebook section 7) with `whisper-large-v3-onnx` and `parakeet-onnx`, with and without `--vocab`.
-   - Each run writes to a new folder, so old transcripts can't be scored by mistake.
+1. **Clips:** collect a few 2–5 minute clips: a lecture, a sermon, a WhatsApp voice note and a meeting. Include names, numbers, quiet voices and code-switching (Twi, Ewe) if you can. Get consent from the speakers.
+2. **Glossary:** write the vocabulary file (course names, places, people, technical terms) **before** anyone reads the answer transcripts, then don't change it for this test.
+3. **References:** type exactly what was said into `refs/<same name as the audio>.txt`. If names don't line up, use a manifest CSV with the columns `clip_id,audio,reference`.
+4. **Run:** use `whisperplus benchmark` (or notebook section 7), with and without `--vocab`.
+   - Each run writes to a new folder, and transcripts are scored from their JSON.
    - A clip a model fails on counts as 100% wrong.
-   - Every score is appended to `results.csv`.
+   - Two audio files with the same clip name are an error, not a guess.
+5. **Results:** every score goes into `results.csv`, including term accuracy and a blank `correction_minutes` column. Fill that in after reviewing each transcript: how long it took to make it usable is the number that matters most.
 
 ## Code map
 

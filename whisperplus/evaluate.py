@@ -14,9 +14,11 @@ Benchmark layout:
 from __future__ import annotations
 
 import csv
+import json
 import re
 from datetime import datetime
 from pathlib import Path
+from typing import Optional
 
 _ONES = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
          "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen",
@@ -40,6 +42,7 @@ SPEAKER_RE = re.compile(r"^\s*speaker \d+:\s*", re.IGNORECASE | re.MULTILINE)
 
 
 def normalise(text: str) -> str:
+    text = text.replace(NO_SPEECH_LABEL, " ")  # our own label, not speech
     text = TIMESTAMP_RE.sub("", text)   # strip our own [00:01:23] stamps
     text = SPEAKER_RE.sub("", text)     # and "Speaker 1:" labels
     text = text.lower().replace("’", "'")
@@ -78,45 +81,139 @@ def score(reference: str, hypothesis: str) -> dict:
     }
 
 
-def find_hypothesis(stem: str, hyps_dir: Path):
-    """Exact name first (sermon.txt), then sermon_<ext>.txt (two inputs shared
-    the name 'sermon'), then sermon.<something>.txt.
+def term_hits(reference: str, hypothesis: str, terms: list[str]) -> tuple[int, int]:
+    """Name/term accuracy: of the glossary terms SPOKEN in the reference, how
+    many did the transcript get right? Returns (hits, total).
 
-    A plain prefix match is wrong: 'convo' would also match 'convo_long.txt'.
+    Each term is matched as a whole phrase after the same normalisation as
+    WER (case, punctuation and number spelling ignored). A term said 3 times
+    and transcribed twice counts 2 of 3. Use a glossary frozen BEFORE looking
+    at the reference transcripts, or the number flatters the vocabulary.
     """
-    exact = hyps_dir / f"{stem}.txt"
-    if exact.exists():
-        return exact
+    ref, hyp = f" {normalise(reference)} ", f" {normalise(hypothesis)} "
+    hits = total = 0
+    for term in dict.fromkeys(t for t in terms if t.strip()):
+        nt = normalise(term)
+        if not nt:
+            continue
+        n_ref = ref.count(f" {nt} ")
+        if n_ref:
+            total += n_ref
+            hits += min(n_ref, hyp.count(f" {nt} "))
+    return hits, total
+
+
+class PairingError(ValueError):
+    """A reference can't be matched to exactly one transcript."""
+
+
+NO_SPEECH_LABEL = "[no speech detected]"
+
+
+def load_hypothesis_text(path: Path) -> str:
+    """The transcript text to score.
+
+    JSON (preferred) holds the exact transcript; a "no_speech" result scores
+    as empty text. A .txt file has timestamps, speaker labels and the
+    no-speech label stripped, so the tool's own markup is never counted as
+    hallucinated words.
+    """
+    path = Path(path)
+    if path.suffix == ".json":
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if data.get("status") == "no_speech":
+            return ""
+        if "text" in data:
+            return data["text"]
+        return " ".join(seg.get("text", "") for seg in data.get("segments", []))
+    text = path.read_text(encoding="utf-8")
+    return "" if text.strip() == NO_SPEECH_LABEL else text
+
+
+def _candidates(clip_id: str, hyps_dir: Path) -> dict[str, Path]:
+    """Every transcript that could belong to clip_id, keyed by output name.
+
+    'lecture' matches lecture.json/.txt and lecture_<audio ext>.json/.txt
+    (made when two inputs shared the name), never lecture_long.json.
+    """
     from .cli import AUDIO_EXT
-    for ext in sorted(AUDIO_EXT):  # only talk_mp3.txt-style names, never talk_long.txt
-        cand = hyps_dir / f"{stem}_{ext.lstrip('.')}.txt"
-        if cand.exists():
-            return cand
-    dotted = sorted(hyps_dir.glob(f"{stem}.*.txt"))
-    if len(dotted) == 1:
-        return dotted[0]
-    return None
+    names = [clip_id] + [f"{clip_id}_{e.lstrip('.')}" for e in sorted(AUDIO_EXT)]
+    found = {}
+    for name in names:
+        for ext in (".json", ".txt"):  # JSON preferred over TXT for the same name
+            f = hyps_dir / f"{name}{ext}"
+            if f.exists() and name not in found:
+                found[name] = f
+    return found
 
 
-def score_dirs(refs_dir: str | Path, hyps_dir: str | Path) -> list[dict]:
-    """Score every refs/<name>.txt against its transcript in hyps_dir.
+def pairs_from_dirs(refs_dir: str | Path, hyps_dir: str | Path) -> list[tuple[str, Path, Optional[Path]]]:
+    """(clip_id, reference, transcript or None) for every reference.
+
+    Raises PairingError if a reference could match more than one transcript
+    (e.g. lecture_wav and lecture_mp3): the scorer refuses to guess.
+    """
+    refs_dir, hyps_dir = Path(refs_dir), Path(hyps_dir)
+    pairs, ambiguous = [], []
+    for ref in sorted(refs_dir.glob("*.txt")):
+        found = _candidates(ref.stem, hyps_dir) if hyps_dir.is_dir() else {}
+        if len(found) > 1:
+            ambiguous.append(f"{ref.name} -> {', '.join(sorted(found))}")
+            continue
+        pairs.append((ref.stem, ref, next(iter(found.values()), None)))
+    if ambiguous:
+        raise PairingError("more than one transcript could match these references; "
+                           "use a manifest (clip_id,reference,transcript):\n  "
+                           + "\n  ".join(ambiguous))
+    return pairs
+
+
+def read_manifest(path: str | Path) -> list[dict]:
+    """CSV with a header row: clip_id, audio, reference (and optionally
+    transcript). Relative paths are relative to the manifest file."""
+    path = Path(path)
+    base = path.parent
+    rows, seen = [], set()
+    with path.open(newline="", encoding="utf-8") as f:
+        for i, row in enumerate(csv.DictReader(f), 2):
+            cid = (row.get("clip_id") or "").strip()
+            if not cid:
+                raise PairingError(f"{path.name} line {i}: empty clip_id")
+            if cid in seen:
+                raise PairingError(f"{path.name} line {i}: clip_id '{cid}' appears twice")
+            seen.add(cid)
+            out = {"clip_id": cid}
+            for col in ("audio", "reference", "transcript"):
+                v = (row.get(col) or "").strip()
+                out[col] = (base / v) if v else None
+            if out["reference"] is None:
+                raise PairingError(f"{path.name} line {i}: no reference for '{cid}'")
+            rows.append(out)
+    if not rows:
+        raise PairingError(f"{path.name} has no clips")
+    return rows
+
+
+def score_pairs(pairs, terms: Optional[list[str]] = None) -> list[dict]:
+    """Score (clip_id, reference_path, transcript_path or None) triples.
 
     Every reference counts. A clip with no transcript is NOT skipped: it is
     scored as if nothing was transcribed (all words deleted) and flagged
     "missing", so a model can't look better by failing on hard clips.
     """
-    refs_dir, hyps_dir = Path(refs_dir), Path(hyps_dir)
     rows = []
-    for ref in sorted(refs_dir.glob("*.txt")):
-        ref_text = ref.read_text(encoding="utf-8")
-        hyp = find_hypothesis(ref.stem, hyps_dir) if hyps_dir.is_dir() else None
-        if hyp is None:
-            r = score(ref_text, "")
+    for clip_id, ref, hyp in pairs:
+        ref_text = Path(ref).read_text(encoding="utf-8")
+        if hyp is None or not Path(hyp).exists():
+            hyp_text = ""
+            r = score(ref_text, hyp_text)
             r["status"] = "missing"
-            print(f"  ! no transcript for {ref.name}: counted as 100% deleted")
+            print(f"  ! no transcript for {clip_id}: counted as 100% deleted")
         else:
-            r = score(ref_text, hyp.read_text(encoding="utf-8"))
-        rows.append({"file": ref.stem, **r})
+            hyp_text = load_hypothesis_text(hyp)
+            r = score(ref_text, hyp_text)
+        r["term_hits"], r["term_total"] = term_hits(ref_text, hyp_text, terms or [])
+        rows.append({"file": clip_id, **r})
     if rows:
         total_ref = sum(r["ref_words"] for r in rows)
         errors = sum(r["substitutions"] + r["deletions"] + r["insertions"]
@@ -129,16 +226,33 @@ def score_dirs(refs_dir: str | Path, hyps_dir: str | Path) -> list[dict]:
                      "ref_words": total_ref,
                      "false_speech": sum(r["false_speech"] for r in rows),
                      "missing": sum(1 for r in rows if r["status"] == "missing"),
+                     "term_hits": sum(r["term_hits"] for r in rows),
+                     "term_total": sum(r["term_total"] for r in rows),
                      "status": "ok"})
     return rows
+
+
+def score_dirs(refs_dir: str | Path, hyps_dir: str | Path,
+               terms: Optional[list[str]] = None) -> list[dict]:
+    return score_pairs(pairs_from_dirs(refs_dir, hyps_dir), terms)
+
+
+def term_acc(r: dict) -> Optional[float]:
+    return round(100 * r["term_hits"] / r["term_total"], 1) if r.get("term_total") else None
 
 
 def print_table(rows: list[dict], title: str = "") -> None:
     if title:
         print(f"\n{title}")
-    print(f"{'file':<24}{'WER %':>8}{'sub':>6}{'del':>6}{'ins':>6}{'words':>8}  note")
+    show_terms = any(r.get("term_total") for r in rows)
+    terms_h = f"{'terms':>12}" if show_terms else ""
+    print(f"{'clip':<24}{'WER %':>8}{'sub':>6}{'del':>6}{'ins':>6}{'words':>8}{terms_h}  note")
     for r in rows:
         wer = "n/a" if r["wer"] is None else f"{r['wer']:.2f}"
+        terms = ""
+        if show_terms:
+            terms = f"{r['term_hits']}/{r['term_total']}" if r.get("term_total") else "-"
+            terms = f"{terms:>12}"
         note = []
         if r.get("status") == "missing":
             note.append("MISSING transcript")
@@ -147,20 +261,38 @@ def print_table(rows: list[dict], title: str = "") -> None:
         if r.get("false_speech"):
             note.append(f"{r['false_speech']} words in silence")
         print(f"{r['file']:<24}{wer:>8}{r['substitutions']:>6}"
-              f"{r['deletions']:>6}{r['insertions']:>6}{r['ref_words']:>8}  {', '.join(note)}")
+              f"{r['deletions']:>6}{r['insertions']:>6}{r['ref_words']:>8}{terms}  {', '.join(note)}")
 
 
-def append_log(rows: list[dict], log_path: str | Path, model: str, settings: str = "") -> None:
-    """Keep every run in one CSV so progress over time stays visible."""
+LOG_HEADER = ["date", "model", "settings", "clip", "wer", "sub", "del", "ins", "ref_words",
+              "false_speech", "term_hits", "term_total", "term_accuracy", "status",
+              "correction_minutes"]
+
+
+def append_log(rows: list[dict], log_path: str | Path, model: str, settings: str = "") -> Path:
+    """Keep every run in one CSV so progress over time stays visible.
+
+    correction_minutes is left blank: fill it in by hand after reviewing a
+    transcript (how long it took to make it usable). That is the number users
+    actually feel. A log written by an older version (different columns) is
+    left alone and a new file is started next to it.
+    """
     log_path = Path(log_path)
+    if log_path.exists():
+        with log_path.open(encoding="utf-8") as f:
+            header = f.readline().strip().split(",")
+        if header != LOG_HEADER:
+            log_path = log_path.with_name(f"{log_path.stem}.v2{log_path.suffix}")
+            print(f"  note: older results log has different columns; writing to {log_path.name}")
     new = not log_path.exists()
     with log_path.open("a", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         if new:
-            w.writerow(["date", "model", "settings", "file", "wer", "sub", "del", "ins",
-                        "ref_words", "false_speech", "status"])
+            w.writerow(LOG_HEADER)
         stamp = datetime.now().isoformat(timespec="minutes")
         for r in rows:
             w.writerow([stamp, model, settings, r["file"], r["wer"], r["substitutions"],
                         r["deletions"], r["insertions"], r["ref_words"],
-                        r.get("false_speech", 0), r.get("status", "ok")])
+                        r.get("false_speech", 0), r.get("term_hits", 0), r.get("term_total", 0),
+                        term_acc(r), r.get("status", "ok"), ""])
+    return log_path

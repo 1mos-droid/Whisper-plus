@@ -7,9 +7,11 @@ inserted word ("not") can reverse a sentence's meaning, so the rules are strict:
   1. A strict prompt: fix only, never add, remove or reorder words.
   2. Each line is sent with a number and must come back with the same number.
   3. A returned line is accepted ONLY if it has exactly the same words in the
-     same order as the original, ignoring case and punctuation. The single
-     exception: a word may be swapped for a term from your vocabulary file
-     (e.g. "chemsa" -> "CHEMSA", "kakrobiti" -> "Kokrobitey").
+     same order as the original, ignoring case and punctuation. Numbers are
+     stricter: "1.5" must stay "1.5" (not "15"), "-5" must stay "-5".
+     The single exception: a word that already resembles a term from your
+     vocabulary may become that term ("kakrobiti" -> "Kokrobitey", never
+     "the" -> "CHEMSA"); such swaps are listed separately in the JSON.
   4. The model's original text is kept in Segment.raw_text, and the timed
      words are updated to match, so text and timings never disagree.
 """
@@ -34,7 +36,20 @@ LINE_RE = re.compile(r"^\s*\[(\d+)\]\s?(.*)$")
 
 
 def _bare(s: str) -> str:
-    return re.sub(r"[^\w']", "", s.lower())
+    """Lowercase, letters/digits/apostrophes/hyphens only: 'Lord,' -> 'lord'."""
+    return re.sub(r"[^\w'-]", "", s.lower()).strip("-")
+
+
+_EDGE = re.compile(r"^[\"'(\[]+|[\"')\].,;:!?]+$")
+
+
+def _core(token: str) -> str:
+    """A token without its surrounding quotes/brackets/sentence punctuation.
+    Inner characters are kept: '1.5,' -> '1.5', '-5.' -> '-5', '$20' -> '$20'."""
+    prev = None
+    while prev != token:
+        prev, token = token, _EDGE.sub("", token)
+    return token
 
 
 def similarity(a: str, b: str) -> float:
@@ -47,21 +62,46 @@ def _vocab_words(vocab: list[str]) -> set[str]:
     return {_bare(w) for term in vocab for w in term.split() if _bare(w)}
 
 
+def compare_tokens(x: str, y: str, vocab_words: set[str]) -> str:
+    """How token y differs from x: 'same', 'format' (punctuation/case only),
+    'vocab' (a near-miss replaced by a vocabulary term) or 'changed'."""
+    if x == y:
+        return "same"
+    if any(ch.isdigit() for ch in x + y):
+        # Numbers: '1.5' -> '15', '-5' -> '5', '20%' -> '20' change meaning.
+        # Only surrounding punctuation may change.
+        return "format" if _core(x) == _core(y) else "changed"
+    bx, by = _bare(x), _bare(y)
+    if bx == by:
+        return "format"
+    if by in vocab_words and difflib.SequenceMatcher(None, bx, by).ratio() >= 0.5:
+        return "vocab"  # 'kakrobiti' -> 'Kokrobitey' yes; 'the' -> 'CHEMSA' no
+    return "changed"
+
+
+def review_edit(original: str, fixed: str, vocab: Optional[list[str]] = None):
+    """Decide on one cleaned line. Returns (accepted_text, vocab_swaps) where
+    vocab_swaps lists (old, new) pairs, so they can be reported separately
+    from the punctuation/case cleanup."""
+    fixed = fixed.strip()
+    a, b = original.split(), fixed.split()
+    if not fixed or len(a) != len(b):
+        return original, []  # a word was added or removed: reject
+    words = _vocab_words(vocab or [])
+    swaps = []
+    for x, y in zip(a, b):
+        kind = compare_tokens(x, y, words)
+        if kind == "changed":
+            return original, []
+        if kind == "vocab":
+            swaps.append((x, y))
+    return fixed, swaps
+
+
 def accept(original: str, fixed: str, vocab: Optional[list[str]] = None) -> str:
     """Return `fixed` only if it changes nothing but punctuation, case and
-    vocabulary spellings; otherwise return `original` unchanged."""
-    fixed = fixed.strip()
-    if not fixed:
-        return original
-    a, b = original.split(), fixed.split()
-    if len(a) != len(b):
-        return original  # a word was added or removed: reject
-    allowed = _vocab_words(vocab or [])
-    for x, y in zip(a, b):
-        bx, by = _bare(x), _bare(y)
-        if bx != by and by not in allowed:
-            return original  # a word changed into something not in the vocab
-    return fixed
+    near-miss vocabulary spellings, and leaves every number intact."""
+    return review_edit(original, fixed, vocab)[0]
 
 
 def build_prompt(lines: list[str], vocab: list[str]) -> str:
@@ -118,7 +158,8 @@ def clean_segments(segments: list[Segment], llm, vocab: list[str],
     """Clean segment texts in place. Returns (changed, rejected) counts.
 
     Accepted edits are copied onto the segment's timed words too (same word
-    count is guaranteed by accept()), and the original stays in raw_text.
+    count is guaranteed by review_edit()), the original stays in raw_text,
+    and any vocabulary swaps are recorded in seg.vocab_swaps.
     """
     changed = rejected = 0
     for i in range(0, len(segments), batch):
@@ -129,7 +170,7 @@ def clean_segments(segments: list[Segment], llm, vocab: list[str],
         for j, seg in enumerate(group):
             if j not in fixed or fixed[j].strip() == seg.text:
                 continue
-            new = accept(seg.text, fixed[j], vocab)
+            new, swaps = review_edit(seg.text, fixed[j], vocab)
             if new == seg.text:
                 rejected += 1
                 continue
@@ -140,5 +181,6 @@ def clean_segments(segments: list[Segment], llm, vocab: list[str],
                 for w, t in zip(seg.words, tokens):
                     w.text = t
             seg.text = new
+            seg.vocab_swaps.extend(f"{a} -> {b}" for a, b in swaps)
             changed += 1
     return changed, rejected

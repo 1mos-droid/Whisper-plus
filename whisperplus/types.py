@@ -16,6 +16,9 @@ class Word:
     end: float
     text: str
     speaker: Optional[str] = None
+    # approx=True: the model recognised this word but gave no timestamp for
+    # it, so its time was estimated from the neighbouring words.
+    approx: bool = False
 
 
 @dataclass
@@ -50,6 +53,8 @@ class Segment:
     approx: bool = False
     # The model's original text, before vocabulary casing or LLM cleanup.
     raw_text: Optional[str] = None
+    # Words the cleanup step replaced with vocabulary terms, "old -> new".
+    vocab_swaps: list[str] = field(default_factory=list)
 
 
 @dataclass

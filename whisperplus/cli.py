@@ -223,36 +223,98 @@ def cmd_transcribe(a) -> int:
     return _summary(*run_batch(tr, files, names, out, formats))
 
 
-def cmd_eval(a) -> int:
-    from .evaluate import append_log, print_table, score_dirs
+def _terms(a) -> list[str]:
+    """Glossary for term accuracy: --terms, else the --vocab file."""
+    path = getattr(a, "terms", None) or getattr(a, "vocab", None)
+    return _vocab(path) if path else []
 
-    rows = score_dirs(a.refs, a.hyps)
+
+def cmd_eval(a) -> int:
+    from .evaluate import (PairingError, append_log, pairs_from_dirs, print_table,
+                           read_manifest, score_pairs)
+
+    try:
+        if a.manifest:
+            pairs = [(r["clip_id"], r["reference"], r["transcript"]) for r in read_manifest(a.manifest)]
+        else:
+            if not a.refs or not a.hyps:
+                raise UsageError("give --refs and --hyps, or --manifest")
+            pairs = pairs_from_dirs(a.refs, a.hyps)
+    except PairingError as e:
+        raise UsageError(str(e))
+    rows = score_pairs(pairs, _terms(a))
     print_table(rows)
     if a.log and rows:
-        append_log(rows, a.log, a.model_name or Path(a.hyps).name)
+        append_log(rows, a.log, a.model_name or (Path(a.hyps).name if a.hyps else "manifest"))
     return 1 if any(r.get("status") == "missing" for r in rows) else 0
+
+
+def benchmark_clips(a) -> list[tuple[str, Path | None, Path]]:
+    """(clip_id, audio or None, reference) for every reference, decided BEFORE
+    any model runs. Clip IDs come from a manifest, or from audio file names;
+    two audio files with the same name (lecture.wav, lecture.mp3) are an
+    error, because it would be unclear which one the reference describes."""
+    from .evaluate import PairingError, read_manifest
+
+    if a.manifest:
+        try:
+            rows = read_manifest(a.manifest)
+        except PairingError as e:
+            raise UsageError(str(e))
+        clips = []
+        for r in rows:
+            if r["audio"] is None or not r["audio"].is_file():
+                raise UsageError(f"manifest clip '{r['clip_id']}': audio not found: {r['audio']}")
+            if not r["reference"].is_file():
+                raise UsageError(f"manifest clip '{r['clip_id']}': reference not found: {r['reference']}")
+            clips.append((r["clip_id"], r["audio"], r["reference"]))
+        return clips
+    if not a.audio or not a.refs:
+        raise UsageError("give --audio and --refs, or --manifest")
+    files = expand_inputs([a.audio])
+    by_id: dict[str, list[Path]] = {}
+    for f in files:
+        by_id.setdefault(f.stem, []).append(f)
+    dupes = {k: v for k, v in by_id.items() if len(v) > 1}
+    if dupes:
+        raise UsageError("several audio files share a clip name: "
+                         + "; ".join(f"{k}: {', '.join(p.name for p in v)}" for k, v in dupes.items())
+                         + ". Rename them or use --manifest.")
+    refs = sorted(Path(a.refs).glob("*.txt"))
+    if not refs:
+        raise UsageError(f"no reference .txt files in {a.refs}")
+    ref_ids = {r.stem for r in refs}
+    for cid in sorted(set(by_id) - ref_ids):
+        print(f"note: {by_id[cid][0].name} has no reference and won't be scored")
+    return [(r.stem, by_id[r.stem][0] if r.stem in by_id else None, r) for r in refs]
 
 
 def cmd_benchmark(a) -> int:
     """Run every model on the benchmark audio, score each, log everything.
 
     Each run writes into a fresh timestamped folder, so transcripts left over
-    from an earlier run can never be scored by mistake.
+    from an earlier run can never be scored by mistake. Transcripts are scored
+    from their JSON, matched to references by clip ID.
     """
-    from .evaluate import append_log, print_table, score_dirs
+    from .evaluate import append_log, print_table, score_pairs, term_acc
     from .pipeline import Transcriber
 
-    files = expand_inputs([a.audio])
-    names = output_names(files)
-    refs = Path(a.refs)
-    if not refs.is_dir() or not list(refs.glob("*.txt")):
-        raise UsageError(f"no reference .txt files in {refs}")
+    clips = benchmark_clips(a)
+    files = [audio for _, audio, _ in clips if audio is not None]
+    names = {audio: cid for cid, audio, _ in clips if audio is not None}
+    for cid, audio, _ in clips:
+        if audio is None:
+            print(f"note: reference {cid}.txt has no audio: it will count as MISSING")
+    terms = _terms(a)
     models = [m.strip() for m in a.models.split(",") if m.strip()]
     if not models:
         raise UsageError("--models is empty")
     for m in models:  # check every model name before spending time on any
         a.model = m
         _preflight_config(a)
+    if any(m.startswith("whisper") for m in models):
+        print("note: Whisper models here run INSIDE this pipeline (our VAD and chunking), "
+              "so their scores are not 'stock Whisper'")
     run_dir = Path(a.out) / datetime.now().strftime("run-%Y%m%d-%H%M%S")
     print(f"outputs: {run_dir}")
     summary, code = [], 0
@@ -267,8 +329,10 @@ def cmd_benchmark(a) -> int:
             code = 1
             continue
         _, failed = run_batch(tr, files, names, hyp_dir, ["txt", "json"])
-        rows = score_dirs(refs, hyp_dir)
-        print_table(rows, f"WER for {m}")
+        pairs = [(cid, ref, hyp_dir / f"{cid}.json" if audio is not None else None)
+                 for cid, audio, ref in clips]
+        rows = score_pairs(pairs, terms)
+        print_table(rows, f"Results for {m}")
         settings = f"diarize={a.diarize} cleanup={a.cleanup} vocab={bool(a.vocab)}"
         append_log(rows, a.log, m, settings=settings)
         if rows:
@@ -276,11 +340,13 @@ def cmd_benchmark(a) -> int:
         code |= 1 if failed else 0
         del tr
         _free_gpu()
-    print("\n===== summary (overall WER, lower is better) =====")
+    print("\n===== summary (lower WER is better; higher term accuracy is better) =====")
     for m, r in sorted(summary, key=lambda x: (x[1]["wer"] is None, x[1]["wer"] or 0)):
         wer = "n/a" if r["wer"] is None else f"{r['wer']:.2f}%"
+        ta = term_acc(r)
+        ta = f"   terms {r['term_hits']}/{r['term_total']} ({ta}%)" if ta is not None else ""
         miss = f"  ({r['missing']} clip(s) MISSING, counted as 100% wrong)" if r.get("missing") else ""
-        print(f"{m:<32}{wer:>8}{miss}")
+        print(f"{m:<32}{wer:>8}{ta}{miss}")
     return code
 
 
@@ -346,15 +412,19 @@ def main(argv=None):
     t.set_defaults(func=cmd_transcribe)
 
     e = sub.add_parser("eval", help="score transcripts against references")
-    e.add_argument("--refs", required=True)
-    e.add_argument("--hyps", required=True)
+    e.add_argument("--refs", help="folder of reference .txt files")
+    e.add_argument("--hyps", help="folder of transcripts (.json preferred, .txt accepted)")
+    e.add_argument("--manifest", help="CSV: clip_id,reference,transcript")
+    e.add_argument("--terms", help="glossary file for name/term accuracy (freeze it first)")
     e.add_argument("--log", default="results.csv")
     e.add_argument("--model-name", default=None)
     e.set_defaults(func=cmd_eval)
 
     b = sub.add_parser("benchmark", help="compare several models on your benchmark")
-    b.add_argument("--audio", required=True, help="folder of benchmark audio")
-    b.add_argument("--refs", required=True, help="folder of reference .txt files")
+    b.add_argument("--audio", help="folder of benchmark audio")
+    b.add_argument("--refs", help="folder of reference .txt files (same names as the audio)")
+    b.add_argument("--manifest", help="CSV: clip_id,audio,reference (instead of --audio/--refs)")
+    b.add_argument("--terms", help="glossary for name/term accuracy (default: the --vocab file)")
     b.add_argument("--models", default="whisper-large-v3-onnx,parakeet-onnx")
     b.add_argument("--out", default="bench_out")
     b.add_argument("--log", default="results.csv")

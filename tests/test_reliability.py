@@ -239,3 +239,138 @@ def test_cli_exit_codes(tmp_path):
     assert r.returncode == 2 and "empty" in r.stderr
     r = run("transcribe", str(f), "--max-chunk", "0")
     assert r.returncode == 2 and "max chunk" in r.stderr
+
+
+# --- second review (v0.2.0) ------------------------------------------------
+
+def test_partial_timings_never_drop_words():
+    # 3 of 4 words timed: "Never" has no timestamp but must survive
+    r = ChunkResult("Never share your password.",
+                    [Word(1.0, 1.3, "share"), Word(1.3, 1.6, "your"), Word(1.6, 2.2, "password")])
+    words, coarse = stitch([Chunk(10, 15)], [r])
+    assert [w.text for w in words] == ["Never", "share", "your", "password."]
+    assert words[0].approx and not words[1].approx
+    assert 10 <= words[0].start <= words[0].end <= words[1].start
+    seg = build_segments(words, coarse)[0]
+    assert seg.text == "Never share your password." and seg.approx
+
+
+def test_untimed_word_in_the_middle_is_kept():
+    r = ChunkResult("take one point five volts",
+                    [Word(0, .2, "take"), Word(.2, .4, "one"), Word(.8, 1, "five"), Word(1, 1.3, "volts")])
+    words, _ = stitch([Chunk(0, 5)], [r])
+    assert " ".join(w.text for w in words) == "take one point five volts"
+    assert words[2].approx and 0.4 <= words[2].start < words[2].end <= 0.8
+
+
+def test_aligner_extra_words_do_not_enter_the_text():
+    r = ChunkResult("hello world", [Word(0, .5, "hello"), Word(.5, .7, "um"), Word(.7, 1, "world")])
+    words, _ = stitch([Chunk(0, 5)], [r])
+    assert [w.text for w in words] == ["hello", "world"]
+
+
+def test_cleanup_protects_numbers_and_signs():
+    assert accept("apply 1.5 volts", "Apply 15 volts.") == "apply 1.5 volts"
+    assert accept("it is -5 degrees", "It is 5 degrees.") == "it is -5 degrees"
+    assert accept("about 20% of them", "About 2% of them.") == "about 20% of them"
+    assert accept("it costs $20", "It costs $200.") == "it costs $20"
+    # punctuation around a number is fine
+    assert accept("apply 1.5 volts", "Apply 1.5 volts.") == "Apply 1.5 volts."
+    assert accept("chapter 23", "Chapter 23,") == "Chapter 23,"
+
+
+def test_vocab_swaps_must_resemble_the_word_and_are_reported():
+    from whisperplus.cleanup import review_edit
+    vocab = ["CHEMSA", "Kokrobitey"]
+    assert review_edit("the meeting", "CHEMSA meeting", vocab) == ("the meeting", [])
+    text, swaps = review_edit("we met at kakrobiti", "We met at Kokrobitey.", vocab)
+    assert text == "We met at Kokrobitey." and swaps == [("kakrobiti", "Kokrobitey.")]
+
+
+def test_cleanup_rejects_hyphen_and_apostrophe_meaning_changes():
+    assert accept("its fine", "It's fine.") == "its fine"
+    assert accept("re-sign the form", "Resign the form.") == "re-sign the form"
+
+
+def test_scorer_refuses_to_guess_between_two_transcripts(tmp_path):
+    from whisperplus.evaluate import PairingError
+    refs, hyps = tmp_path / "refs", tmp_path / "hyps"
+    refs.mkdir(); hyps.mkdir()
+    (refs / "lecture.txt").write_text("hello world")
+    (hyps / "lecture_wav.json").write_text('{"text": "hello world"}')
+    (hyps / "lecture_mp3.json").write_text('{"text": "goodbye"}')
+    with pytest.raises(PairingError, match="lecture_mp3, lecture_wav"):
+        score_dirs(refs, hyps)
+
+
+def test_scorer_reads_json_text_and_ignores_no_speech_label(tmp_path):
+    refs, hyps = tmp_path / "refs", tmp_path / "hyps"
+    refs.mkdir(); hyps.mkdir()
+    (refs / "talk.txt").write_text("hello world")
+    (hyps / "talk.json").write_text('{"text": "hello world", "status": "ok"}')
+    (hyps / "talk.txt").write_text("[00:00:01] Speaker 1: totally different")
+    (refs / "quiet.txt").write_text("")
+    (hyps / "quiet.txt").write_text("[no speech detected]\n")
+    rows = {r["file"]: r for r in score_dirs(refs, hyps)}
+    assert rows["talk"]["wer"] == 0.0          # JSON was scored, not the TXT
+    assert rows["quiet"]["false_speech"] == 0  # our label isn't hallucination
+
+
+def test_term_accuracy():
+    from whisperplus.evaluate import term_hits
+    ref = "We meet at Legon. Kokrobitey is far. Back to Legon on Friday."
+    hyp = "We meet at Legon. Kakrobiti is far. Back to Lagos on Friday."
+    assert term_hits(ref, hyp, ["Legon", "Kokrobitey", "CHEMSA"]) == (1, 3)
+    assert term_hits("chapter 23", "Chapter twenty three", ["chapter 23"]) == (1, 1)
+
+
+def test_benchmark_rejects_two_audio_files_with_one_name(tmp_path):
+    import argparse
+    from whisperplus.cli import benchmark_clips
+    audio, refs = tmp_path / "audio", tmp_path / "refs"
+    audio.mkdir(); refs.mkdir()
+    (audio / "lecture.wav").write_bytes(b"x"); (audio / "lecture.mp3").write_bytes(b"x")
+    (refs / "lecture.txt").write_text("hi")
+    a = argparse.Namespace(manifest=None, audio=str(audio), refs=str(refs))
+    with pytest.raises(UsageError, match="share a clip name"):
+        benchmark_clips(a)
+
+
+def test_benchmark_manifest_pairs_explicitly(tmp_path):
+    import argparse
+    from whisperplus.cli import benchmark_clips
+    (tmp_path / "a.mp3").write_bytes(b"x"); (tmp_path / "b.wav").write_bytes(b"x")
+    (tmp_path / "ra.txt").write_text("one"); (tmp_path / "rb.txt").write_text("two")
+    m = tmp_path / "m.csv"
+    m.write_text("clip_id,audio,reference\nlec1,a.mp3,ra.txt\nlec2,b.wav,rb.txt\n")
+    clips = benchmark_clips(argparse.Namespace(manifest=str(m), audio=None, refs=None))
+    assert [(c, a.name, r.name) for c, a, r in clips] == [("lec1", "a.mp3", "ra.txt"), ("lec2", "b.wav", "rb.txt")]
+    m.write_text("clip_id,audio,reference\nlec1,a.mp3,ra.txt\nlec1,b.wav,rb.txt\n")
+    with pytest.raises(UsageError, match="twice"):
+        benchmark_clips(argparse.Namespace(manifest=str(m), audio=None, refs=None))
+
+
+def test_cache_requires_every_model_file(tmp_path, monkeypatch):
+    from whisperplus import downloads as d
+    monkeypatch.setenv("WHISPERPLUS_CACHE", str(tmp_path))
+    folder = tmp_path / d.MODELS["parakeet-v2-int8"][1]
+    folder.mkdir()
+    big = b"x" * (d.MIN_ONNX_BYTES + 1)
+    (folder / "encoder.int8.onnx").write_bytes(big)          # encoder only
+    assert not d.is_complete("parakeet-v2-int8")
+    assert any("decoder" in p for p in d.missing_files("parakeet-v2-int8"))
+    # a completion marker with no model files is not enough either
+    marker = tmp_path / f".{folder.name}.complete"
+    marker.write_text("{}")
+    assert not d.is_complete("parakeet-v2-int8")
+    for f in ("decoder.int8.onnx", "joiner.int8.onnx"):
+        (folder / f).write_bytes(big)
+    (folder / "tokens.txt").write_text("a 0\n")
+    assert d.is_complete("parakeet-v2-int8")
+    # sizes recorded at download time catch a file truncated later
+    marker.write_text('{"%s/joiner.int8.onnx": 999999999}' % folder.name)
+    assert not d.is_complete("parakeet-v2-int8")
+    # a tiny placeholder .onnx is rejected
+    marker.unlink()
+    (folder / "joiner.int8.onnx").write_bytes(b"x")
+    assert "too small" in " ".join(d.missing_files("parakeet-v2-int8"))
