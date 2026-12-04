@@ -512,6 +512,16 @@ def test_skip_check_settings_are_validated():
     assert not Config().validate()
 
 
+def test_skip_check_follows_any_vad_threshold_by_default():
+    # --vad-threshold 0.20 used to fail unless --skip-check-threshold was set too
+    for vad, expected in [(0.5, 0.25), (0.35, 0.175), (0.2, 0.1), (0.05, 0.025)]:
+        c = Config(vad_threshold=vad)
+        assert not c.validate() and c.effective_skip_threshold == expected
+    assert Config(vad_threshold=0.2, skip_check_threshold=0).effective_skip_threshold == 0
+    assert Config(vad_threshold=0.2, skip_check_threshold=0.3).validate()  # explicit and too high
+    assert not Config(vad_threshold=0.35, skip_check_threshold=0.2).validate()
+
+
 def test_missing_token_timestamps_give_no_invented_times():
     # sherpa-onnx Whisper: tokens but no timestamps. Before, times were made up
     # (a word stamped at 1.54 s that was said at 6.90 s) and marked exact.

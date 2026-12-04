@@ -149,8 +149,9 @@ def _add_pipeline_args(p):
     p.add_argument("--batch-size", type=int, default=8)
     p.add_argument("--vad-threshold", type=float, default=0.5)
     p.add_argument("--max-chunk", type=float, default=25.0, help="max seconds per chunk (1-30)")
-    p.add_argument("--skip-check-threshold", type=float, default=0.25,
-                   help="list left-out stretches where a lenient detector hears speech (0 = off)")
+    p.add_argument("--skip-check-threshold", type=float, default=None,
+                   help="list left-out stretches where a lenient detector hears speech; "
+                        "default: half of --vad-threshold; 0 = off")
     p.add_argument("--diarize", action="store_true", help="label who spoke when")
     p.add_argument("--diarize-engine", default="onnx", choices=["onnx", "pyannote"],
                    help="onnx: no account needed; pyannote: needs HF_TOKEN")

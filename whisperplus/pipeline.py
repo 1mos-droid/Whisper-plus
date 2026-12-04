@@ -39,8 +39,10 @@ class Config:
     vad_threshold: float = 0.5
     max_chunk_s: float = 25.0
     # report omitted stretches where a lenient detector (this threshold) hears
-    # possible speech, if at least skip_min_s long; 0 turns the check off
-    skip_check_threshold: float = 0.25
+    # possible speech, if at least skip_min_s long; 0 turns the check off.
+    # None = half the VAD threshold (0.25 at the default 0.5), so the check is
+    # always more lenient than the main pass whatever --vad-threshold is.
+    skip_check_threshold: Optional[float] = None
     skip_min_s: float = 1.0
     # diarization
     diarize: bool = False
@@ -68,10 +70,14 @@ class Config:
             errs.append(f"max chunk must be between 1 and 30 seconds (got {self.max_chunk_s})")
         if not 0 < self.vad_threshold < 1:
             errs.append(f"VAD threshold must be between 0 and 1 (got {self.vad_threshold})")
-        if not 0 <= self.skip_check_threshold < 1:
-            errs.append(f"skip-check threshold must be 0 (off) or below 1 (got {self.skip_check_threshold})")
-        elif self.skip_check_threshold >= self.vad_threshold:
-            errs.append("skip-check threshold must be lower than the VAD threshold, or 0 to turn it off")
+        sc = self.skip_check_threshold
+        if sc is not None:  # an explicit value must make sense with the VAD threshold
+            if not 0 <= sc < 1:
+                errs.append(f"skip-check threshold must be 0 (off) or below 1 (got {sc})")
+            elif 0 < sc and sc >= self.vad_threshold:
+                errs.append(f"skip-check threshold ({sc}) must be lower than the VAD threshold "
+                            f"({self.vad_threshold}), or 0 to turn it off; leave it unset to use half "
+                            "the VAD threshold")
         if self.batch_size < 1:
             errs.append("batch size must be at least 1")
         for name in ("num_speakers", "min_speakers", "max_speakers"):
@@ -88,6 +94,12 @@ class Config:
         if self.vocab_boost < 0:
             errs.append("vocab boost can't be negative")
         return errs
+
+    @property
+    def effective_skip_threshold(self) -> float:
+        if self.skip_check_threshold is None:
+            return round(self.vad_threshold / 2, 3)
+        return self.skip_check_threshold
 
     def notes(self) -> list[str]:
         """Settings that are accepted but have no effect, so users aren't misled."""
@@ -158,11 +170,11 @@ class Transcriber:
 
         # What did the model NOT hear that might be speech? (doesn't change input)
         skipped = []
-        if cfg.skip_check_threshold > 0:
+        if cfg.effective_skip_threshold > 0:
             from .vad import find_skipped
             s = clock()
             skipped = find_skipped(audio, [(c.start, c.end) for c in chunks],
-                                   threshold=cfg.skip_check_threshold, min_len=cfg.skip_min_s)
+                                   threshold=cfg.effective_skip_threshold, min_len=cfg.skip_min_s)
             t["skip_check"] = clock() - s
             if skipped:
                 total = sum(g["seconds"] for g in skipped)
