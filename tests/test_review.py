@@ -250,3 +250,27 @@ def test_bad_gap_index(tmp_path):
     s = ReviewSession(_with_skipped(tmp_path))
     with pytest.raises(ValueError, match="doesn't exist"):
         s.correct({"kind": "gap", "index": 7}, "x")
+
+
+def test_gap_summary_counts_and_labelled_duration(tmp_path):
+    p = make_transcript(tmp_path)
+    d = json.loads(p.read_text())
+    d["skipped"] = [{"start": 3.8, "end": 9.8, "seconds": 6.0}, {"start": 12.0, "end": 13.5, "seconds": 1.5},
+                    {"start": 20.0, "end": 22.0, "seconds": 2.0}]
+    p.write_text(json.dumps(d))
+    s = ReviewSession(p)
+    g = s.gap_summary()
+    assert (g["speech_confirmed"], g["no_speech"], g["not_yet_reviewed"]) == (0, 0, 3)
+    s.correct({"kind": "gap", "index": 0}, "two seconds of words")
+    s.correct({"kind": "gap", "index": 1}, "")                    # nothing said
+    g = s.gap_summary()
+    assert (g["speech_confirmed"], g["no_speech"], g["not_yet_reviewed"]) == (1, 1, 1)
+    assert g["total_gap_time_containing_confirmed_speech_s"] == 6.0  # whole stretch, not speech length
+    s.correct({"kind": "gap", "index": 1}, "after all, a word")   # a later decision replaces the first
+    g = s.gap_summary()
+    assert (g["speech_confirmed"], g["no_speech"]) == (2, 0)
+    assert g["total_gap_time_containing_confirmed_speech_s"] == 7.5
+    s.export(["json"])
+    out = json.loads((tmp_path / "lecture.reviewed.json").read_text())
+    assert out["review"]["skipped_audio"]["speech_confirmed"] == 2
+    assert s.state()["gap_summary"]["not_yet_reviewed"] == 1

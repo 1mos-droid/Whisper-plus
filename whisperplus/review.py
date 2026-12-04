@@ -290,6 +290,27 @@ class ReviewSession:
                           status=status, warnings=t.warnings,
                           skipped=[g for i, g in enumerate(t.skipped) if i not in listened])
 
+    def gap_summary(self) -> dict:
+        """Skipped stretches by how review resolved them.
+
+        A stretch counts as "speech confirmed" when the reviewer typed words
+        for it, "no speech" when they chose Nothing said here, and "not yet
+        reviewed" otherwise. The duration adds up the WHOLE length of the
+        stretches with confirmed speech: a 6 s stretch may hold only 2 s of
+        speech, so this is not the amount of speech missed.
+        """
+        decided = {c["target"]["index"]: bool(c["edited"]) for c in self.log["corrections"]
+                   if c["target"]["kind"] == "gap"}
+        gaps = self.transcript.skipped
+        speech = [i for i, has in decided.items() if has and i < len(gaps)]
+        return {
+            "skipped_stretches": len(gaps),
+            "speech_confirmed": len(speech),
+            "no_speech": sum(1 for i, has in decided.items() if not has and i < len(gaps)),
+            "not_yet_reviewed": sum(1 for i in range(len(gaps)) if i not in decided),
+            "total_gap_time_containing_confirmed_speech_s": round(sum(gaps[i]["seconds"] for i in speech), 2),
+        }
+
     def export(self, formats=("json", "txt", "srt", "vtt")) -> list[Path]:
         """Write <name>.reviewed.* beside the transcript."""
         from .outputs import WRITERS, atomic_write
@@ -302,6 +323,7 @@ class ReviewSession:
                 d = json.loads(WRITERS["json"](r))
                 d["review"] = {"corrections": self.log["corrections"],
                                "timing": self.log["timing"],
+                               "skipped_audio": self.gap_summary(),
                                "original_transcript": str(self.transcript_path)}
                 atomic_write(p, json.dumps(d, indent=2, ensure_ascii=False))
             else:
@@ -326,6 +348,7 @@ class ReviewSession:
                        "approx": w.approx} for w in t.words],
             "segments": segs,
             "skipped": t.skipped,
+            "gap_summary": self.gap_summary(),
             "corrections": self.log["corrections"],
             "timing": self.log["timing"],
         }

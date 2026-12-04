@@ -146,6 +146,7 @@
   <aside class="rail" aria-labelledby="changes-h">
     <h2 id="changes-h">Changes</h2>
     <p id="changes-p">Click any word to hear it. Shift-click to select a phrase, then type the correction.</p>
+    <p id="gaps" hidden></p>
     <ol id="changes"></ol>
   </aside>
 </main>
@@ -293,6 +294,13 @@
   }
 
   function renderChanges() {
+    const g = S.gap_summary, gp = $("gaps");
+    gp.hidden = !g || !g.skipped_stretches;
+    if (!gp.hidden) {
+      gp.textContent = `Skipped stretches: ${g.speech_confirmed} speech confirmed, ${g.no_speech} no speech, ` +
+        `${g.not_yet_reviewed} not yet reviewed. Total gap time containing confirmed speech: ` +
+        `${g.total_gap_time_containing_confirmed_speech_s.toFixed(1)} s.`;
+    }
     const ol = $("changes");
     ol.replaceChildren();
     $("changes-p").textContent = S.corrections.length

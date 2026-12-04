@@ -137,7 +137,8 @@ def make_handler(session: ReviewSession, audio: Path | None):
                 if path == "/api/export":
                     paths = session.export()
                     return self._json(200, {"written": [str(p) for p in paths],
-                                            "timing": session.log["timing"]})
+                                            "timing": session.log["timing"],
+                                            "gap_summary": session.gap_summary()})
             except (ValueError, KeyError, TypeError, json.JSONDecodeError) as e:
                 return self._json(400, {"error": str(e)})
             self._json(404, {"error": "not found"})
@@ -179,5 +180,11 @@ def serve(session: ReviewSession, port: int = 8765, open_browser: bool = True) -
             print(f"\nActive review time: {t['active_seconds'] / 60:.1f} min "
                   f"(listening {t['listening_seconds'] / 60:.1f} min); "
                   f"{len(session.log['corrections'])} correction(s).")
+            g = session.gap_summary()
+            if g["skipped_stretches"]:
+                print(f"Skipped stretches: {g['speech_confirmed']} speech confirmed, "
+                      f"{g['no_speech']} no speech, {g['not_yet_reviewed']} not yet reviewed. "
+                      f"Total gap time containing confirmed speech: "
+                      f"{g['total_gap_time_containing_confirmed_speech_s']:.1f} s")
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
