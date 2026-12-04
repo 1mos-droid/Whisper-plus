@@ -91,6 +91,61 @@ def score(reference: str, hypothesis: str) -> dict:
     }
 
 
+class SpellingList:
+    """Opt-in spelling equivalences for a SECOND, spelling-adjusted score.
+
+    File format: one word per line with its spellings, separated by spaces
+    ("recognise recognize"); blank lines and # comments ignored. Matching is
+    whole-word only, after the usual normalisation, applied identically to the
+    reference and the transcript. Nothing else is rewritten: "were" and "are"
+    stay different. `fingerprint` identifies the exact list, so results made
+    with a changed list can't pass for the frozen one.
+    """
+
+    def __init__(self, path: str | Path):
+        import hashlib
+
+        self.path = Path(path)
+        raw = self.path.read_text(encoding="utf-8")
+        self.canon: dict[str, str] = {}
+        line_of: dict[str, int] = {}
+        for n, line in enumerate(raw.splitlines(), 1):
+            line = line.split("#", 1)[0].strip()
+            if not line:
+                continue
+            words = line.lower().split()
+            if len(words) < 2:
+                raise ValueError(f"{self.path.name} line {n}: give at least two spellings")
+            for w in words:
+                if not re.fullmatch(r"[\w']+", w):
+                    raise ValueError(f"{self.path.name} line {n}: '{w}' is not a single word")
+                if w in line_of and line_of[w] != n:
+                    # any word on two lines would chain them ("color colour" +
+                    # "color hue" would make hue = colour)
+                    raise ValueError(f"{self.path.name} line {n}: '{w}' is already in another line "
+                                     f"(line {line_of[w]})")
+                line_of[w] = n
+                self.canon[w] = words[0]
+        self.fingerprint = hashlib.sha256(raw.encode()).hexdigest()[:12]
+
+    def apply(self, normalised: str) -> str:
+        return " ".join(self.canon.get(w, w) for w in normalised.split())
+
+
+def spelling_errors(reference: str, hypothesis: str, spelling: "SpellingList") -> int:
+    """Word errors (sub + del + ins) after mapping equivalent spellings."""
+    import jiwer
+
+    ref = spelling.apply(normalise(reference))
+    hyp = spelling.apply(normalise(hypothesis))
+    if not ref.split():
+        return 0
+    if not hyp.split():
+        return len(ref.split())
+    out = jiwer.process_words(ref, hyp)
+    return out.substitutions + out.deletions + out.insertions
+
+
 def _count_phrase(text: str, phrase: str) -> int:
     """Whole-phrase occurrences in normalised text ('legon legon' counts 2)."""
     return len(re.findall(r"(?<!\S)" + re.escape(phrase) + r"(?!\S)", text))
@@ -242,7 +297,8 @@ def read_manifest(path: str | Path) -> list[dict]:
     return rows
 
 
-def score_pairs(pairs, terms: Optional[list[str]] = None) -> list[dict]:
+def score_pairs(pairs, terms: Optional[list[str]] = None,
+                spelling: Optional[SpellingList] = None) -> list[dict]:
     """Score (clip_id, reference_path, transcript_path or None) triples.
 
     Every reference counts. A clip with no transcript is NOT skipped: it is
@@ -261,6 +317,9 @@ def score_pairs(pairs, terms: Optional[list[str]] = None) -> list[dict]:
             hyp_text = load_hypothesis_text(hyp)
             r = score(ref_text, hyp_text)
         r.update(term_counts(ref_text, hyp_text, terms or []))
+        if spelling is not None and r["ref_words"]:
+            r["spelling_errors"] = spelling_errors(ref_text, hyp_text, spelling)
+            r["wer_spelling"] = round(100 * r["spelling_errors"] / r["ref_words"], 2)
         rows.append({"file": clip_id, **r})
     if rows:
         total_ref = sum(r["ref_words"] for r in rows)
@@ -277,13 +336,18 @@ def score_pairs(pairs, terms: Optional[list[str]] = None) -> list[dict]:
                      "term_hits": sum(r["term_hits"] for r in rows),
                      "term_total": sum(r["term_total"] for r in rows),
                      "term_false": sum(r["term_false"] for r in rows),
+                     **({"spelling_errors": sum(r.get("spelling_errors", 0) for r in rows),
+                         "wer_spelling": round(100 * sum(r.get("spelling_errors", 0) for r in rows)
+                                               / total_ref, 2) if total_ref else None}
+                        if spelling is not None else {}),
                      "status": "ok"})
     return rows
 
 
 def score_dirs(refs_dir: str | Path, hyps_dir: str | Path,
-               terms: Optional[list[str]] = None) -> list[dict]:
-    return score_pairs(pairs_from_dirs(refs_dir, hyps_dir), terms)
+               terms: Optional[list[str]] = None,
+               spelling: Optional[SpellingList] = None) -> list[dict]:
+    return score_pairs(pairs_from_dirs(refs_dir, hyps_dir), terms, spelling)
 
 
 def term_acc(r: dict) -> Optional[float]:
@@ -294,8 +358,10 @@ def print_table(rows: list[dict], title: str = "") -> None:
     if title:
         print(f"\n{title}")
     show_terms = any(r.get("term_total") or r.get("term_false") for r in rows)
+    show_sp = any("wer_spelling" in r for r in rows)
+    sp_h = f"{'WER spelling-adj.':>19}" if show_sp else ""
     terms_h = f"{'terms right':>13}{'wrongly added':>15}" if show_terms else ""
-    print(f"{'clip':<24}{'WER %':>8}{'sub':>6}{'del':>6}{'ins':>6}{'words':>8}{terms_h}  note")
+    print(f"{'clip':<24}{'WER %':>8}{sp_h}{'sub':>6}{'del':>6}{'ins':>6}{'words':>8}{terms_h}  note")
     for r in rows:
         wer = "n/a" if r["wer"] is None else f"{r['wer']:.2f}"
         terms = ""
@@ -309,16 +375,21 @@ def print_table(rows: list[dict], title: str = "") -> None:
             note.append(f"{r['missing']} missing")
         if r.get("false_speech"):
             note.append(f"{r['false_speech']} words in silence")
-        print(f"{r['file']:<24}{wer:>8}{r['substitutions']:>6}"
+        sp = ""
+        if show_sp:
+            sp = "n/a" if r.get("wer_spelling") is None else f"{r['wer_spelling']:.2f}"
+            sp = f"{sp:>19}"
+        print(f"{r['file']:<24}{wer:>8}{sp}{r['substitutions']:>6}"
               f"{r['deletions']:>6}{r['insertions']:>6}{r['ref_words']:>8}{terms}  {', '.join(note)}")
 
 
 LOG_HEADER = ["date", "model", "settings", "clip", "wer", "sub", "del", "ins", "ref_words",
               "false_speech", "term_hits", "term_total", "term_accuracy", "term_false",
-              "status", "correction_minutes"]
+              "wer_spelling", "spelling_list", "status", "correction_minutes"]
 
 
-def append_log(rows: list[dict], log_path: str | Path, model: str, settings: str = "") -> Path:
+def append_log(rows: list[dict], log_path: str | Path, model: str, settings: str = "",
+               spelling_fingerprint: str = "") -> Path:
     """Keep every run in one CSV so progress over time stays visible.
 
     correction_minutes is left blank: fill it in by hand after reviewing a
@@ -346,5 +417,6 @@ def append_log(rows: list[dict], log_path: str | Path, model: str, settings: str
             w.writerow([stamp, model, settings, r["file"], r["wer"], r["substitutions"],
                         r["deletions"], r["insertions"], r["ref_words"],
                         r.get("false_speech", 0), r.get("term_hits", 0), r.get("term_total", 0),
-                        term_acc(r), r.get("term_false", 0), r.get("status", "ok"), ""])
+                        term_acc(r), r.get("term_false", 0), r.get("wer_spelling", ""),
+                        spelling_fingerprint, r.get("status", "ok"), ""])
     return log_path

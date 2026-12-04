@@ -236,6 +236,22 @@ def _terms(a) -> list[str]:
     return _vocab(path) if path else []
 
 
+def _spelling(a):
+    """The opt-in spelling list, or None."""
+    from .evaluate import SpellingList
+    path = getattr(a, "spelling", None)
+    if not path:
+        return None
+    if not Path(path).is_file():
+        raise UsageError(f"spelling list not found: {path}")
+    try:
+        sp = SpellingList(path)
+    except ValueError as e:
+        raise UsageError(str(e))
+    print(f"spelling list {Path(path).name}: {len(sp.canon)} spellings, fingerprint {sp.fingerprint}")
+    return sp
+
+
 def cmd_eval(a) -> int:
     from .evaluate import (PairingError, append_log, pairs_from_dirs, print_table,
                            read_manifest, score_pairs)
@@ -249,10 +265,12 @@ def cmd_eval(a) -> int:
             pairs = pairs_from_dirs(a.refs, a.hyps)
     except PairingError as e:
         raise UsageError(str(e))
-    rows = score_pairs(pairs, _terms(a))
+    sp = _spelling(a)
+    rows = score_pairs(pairs, _terms(a), sp)
     print_table(rows)
     if a.log and rows:
-        append_log(rows, a.log, a.model_name or (Path(a.hyps).name if a.hyps else "manifest"))
+        append_log(rows, a.log, a.model_name or (Path(a.hyps).name if a.hyps else "manifest"),
+                   spelling_fingerprint=sp.fingerprint if sp else "")
     return 1 if any(r.get("status") == "missing" for r in rows) else 0
 
 
@@ -307,6 +325,7 @@ def cmd_benchmark(a) -> int:
     from .pipeline import Transcriber
 
     clips = benchmark_clips(a)
+    sp = _spelling(a)
     files = [audio for _, audio, _ in clips if audio is not None]
     names = {audio: cid for cid, audio, _ in clips if audio is not None}
     for cid, audio, _ in clips:
@@ -338,10 +357,10 @@ def cmd_benchmark(a) -> int:
         _, failed = run_batch(tr, files, names, hyp_dir, ["txt", "json"])
         pairs = [(cid, ref, hyp_dir / f"{cid}.json" if audio is not None else None)
                  for cid, audio, ref in clips]
-        rows = score_pairs(pairs, terms)
+        rows = score_pairs(pairs, terms, sp)
         print_table(rows, f"Results for {m}")
         settings = f"diarize={a.diarize} cleanup={a.cleanup} vocab={bool(a.vocab)}"
-        append_log(rows, a.log, m, settings=settings)
+        append_log(rows, a.log, m, settings=settings, spelling_fingerprint=sp.fingerprint if sp else "")
         if rows:
             summary.append((m, rows[-1]))
         code |= 1 if failed else 0
@@ -354,7 +373,8 @@ def cmd_benchmark(a) -> int:
         ta = (f"   terms right {r['term_hits']}/{r['term_total']} ({ta}%), "
               f"wrongly added {r.get('term_false', 0)}") if ta is not None or r.get("term_false") else ""
         miss = f"  ({r['missing']} clip(s) MISSING, counted as 100% wrong)" if r.get("missing") else ""
-        print(f"{m:<32}{wer:>8}{ta}{miss}")
+        spw = f"   spelling-adjusted {r['wer_spelling']:.2f}%" if r.get("wer_spelling") is not None else ""
+        print(f"{m:<32}{wer:>8}{spw}{ta}{miss}")
     return code
 
 
@@ -441,6 +461,8 @@ def main(argv=None):
     e.add_argument("--hyps", help="folder of transcripts (.json preferred, .txt accepted)")
     e.add_argument("--manifest", help="CSV: clip_id,reference,transcript")
     e.add_argument("--terms", help="glossary file for name/term accuracy (freeze it first)")
+    e.add_argument("--spelling", help="opt-in spelling equivalences (e.g. recognise recognize) for a "
+                                      "second, spelling-adjusted score; ordinary WER is unchanged")
     e.add_argument("--log", default="results.csv")
     e.add_argument("--model-name", default=None)
     e.set_defaults(func=cmd_eval)
@@ -450,6 +472,7 @@ def main(argv=None):
     b.add_argument("--refs", help="folder of reference .txt files (same names as the audio)")
     b.add_argument("--manifest", help="CSV: clip_id,audio,reference (instead of --audio/--refs)")
     b.add_argument("--terms", help="glossary for name/term accuracy (default: the --vocab file)")
+    b.add_argument("--spelling", help="opt-in spelling equivalences for a second, spelling-adjusted score")
     b.add_argument("--models", default="whisper-large-v3-onnx,parakeet-onnx")
     b.add_argument("--out", default="bench_out")
     b.add_argument("--log", default="results.csv")

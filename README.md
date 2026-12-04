@@ -127,7 +127,8 @@ Words you correct get estimated timings and no confidence score, because they're
    - Each run writes to a new folder, and transcripts are scored from their JSON.
    - A clip a model fails on counts as 100% wrong.
    - Two audio files with the same clip name are an error, not a guess.
-5. **Results:** every score goes into `results.csv`, including term accuracy and a blank `correction_minutes` column. Fill that in after reviewing each transcript: how long it took to make it usable is the number that matters most.
+5. **Spelling (optional):** British and American spellings ("recognising" against "recognizing") count as errors in ordinary WER. To also see a spelling-adjusted score, pass `--spelling` with a list of equivalent spellings. `spelling.example.txt` is a starter list: review it, add your course's words, and freeze it with the glossary. Matching is whole-word only and applied the same way to both texts, so "were" against "are" still counts. Ordinary WER stays the headline and never changes; each results row records the list's fingerprint.
+6. **Results:** every score goes into `results.csv`, including term accuracy and a blank `correction_minutes` column. Fill that in after reviewing each transcript: how long it took to make it usable is the number that matters most.
 
 ## Code map
 

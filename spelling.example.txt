@@ -1,0 +1,141 @@
+# Spelling equivalences for the OPTIONAL spelling-adjusted score
+# (whisperplus eval/benchmark --spelling FILE). Ordinary WER never uses this.
+#
+# One word per line, its spellings separated by spaces. Whole words only:
+# every inflected form must be listed (recognise, recognised, ...). Matching
+# happens after normal scoring cleanup (lowercase, no punctuation).
+#
+# This is a STARTER list. Review it, add your course's words, then freeze it
+# before anyone reads the reference transcripts. Results record its
+# fingerprint, so a changed list is visible.
+#
+# Left out on purpose (different words, not spellings): metre/meter,
+# tyre/tire, storey/story, cheque/check, draught/draft, practise/practice.
+
+# -ise / -ize
+recognise recognize
+recognised recognized
+recognises recognizes
+recognising recognizing
+organise organize
+organised organized
+organises organizes
+organising organizing
+organisation organization
+organisations organizations
+realise realize
+realised realized
+realises realizes
+realising realizing
+emphasise emphasize
+emphasised emphasized
+emphasises emphasizes
+summarise summarize
+summarised summarized
+summarises summarizes
+minimise minimize
+minimised minimized
+maximise maximize
+maximised maximized
+normalise normalize
+normalised normalized
+standardise standardize
+standardised standardized
+characterise characterize
+characterised characterized
+categorise categorize
+categorised categorized
+memorise memorize
+memorised memorized
+specialise specialize
+specialised specialized
+utilise utilize
+utilised utilized
+apologise apologize
+criticise criticize
+criticised criticized
+prioritise prioritize
+optimise optimize
+optimised optimized
+visualise visualize
+generalise generalize
+generalisation generalization
+finalise finalize
+finalised finalized
+# -yse / -yze
+analyse analyze
+analysed analyzed
+analyses analyzes
+analysing analyzing
+paralyse paralyze
+catalyse catalyze
+# -our / -or
+colour color
+colours colors
+coloured colored
+behaviour behavior
+behaviours behaviors
+favour favor
+favourite favorite
+honour honor
+labour labor
+neighbour neighbor
+neighbours neighbors
+neighbourhood neighborhood
+humour humor
+rumour rumor
+vapour vapor
+harbour harbor
+endeavour endeavor
+# -re / -er
+centre center
+centres centers
+centred centered
+fibre fiber
+litre liter
+litres liters
+theatre theater
+calibre caliber
+# doubled l
+travelled traveled
+travelling traveling
+traveller traveler
+modelled modeled
+modelling modeling
+labelled labeled
+labelling labeling
+cancelled canceled
+cancelling canceling
+signalled signaled
+fuelled fueled
+levelled leveled
+# other
+programme program
+programmes programs
+defence defense
+offence offense
+licence license
+grey gray
+aluminium aluminum
+sulphur sulfur
+sulphate sulfate
+oestrogen estrogen
+foetus fetus
+haemoglobin hemoglobin
+anaemia anemia
+paediatric pediatric
+orthopaedic orthopedic
+manoeuvre maneuver
+catalogue catalog
+dialogue dialog
+analogue analog
+enrol enroll
+enrolment enrollment
+fulfil fulfill
+skilful skillful
+judgement judgment
+acknowledgement acknowledgment
+ageing aging
+artefact artifact
+mould mold
+plough plow

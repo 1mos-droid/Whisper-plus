@@ -589,3 +589,57 @@ def test_batch_summary_names_no_text_returned(tmp_path, capsys):
     out = capsys.readouterr().out
     assert code == 0 and "1 transcribed (1 with no text returned), 0 failed" in out
     assert "no_text_returned" in out
+
+
+# --- opt-in spelling equivalences --------------------------------------------
+
+def test_spelling_list_matches_whole_words_only(tmp_path):
+    from whisperplus.evaluate import SpellingList, spelling_errors
+    f = tmp_path / "sp.txt"
+    f.write_text("# comment\nrecognise recognize\ncolour color\n")
+    sp = SpellingList(f)
+    ref = "they were recognising the colour"
+    assert score(ref, "they were recognizing the color")["wer"] == 40.0      # ordinary: unchanged
+    assert spelling_errors(ref, "they are recognizing the color", sp) == 2   # were/are + recognising (not listed)
+    f.write_text("recognising recognizing\ncolour color\n")
+    sp = SpellingList(f)
+    assert spelling_errors(ref, "they were recognizing the color", sp) == 0
+    assert spelling_errors(ref, "they are recognizing the color", sp) == 1   # were/are still counts
+    assert spelling_errors("the colourful hall", "the colorful hall", sp) == 1  # no prefix/suffix matching
+
+
+def test_spelling_list_rejects_conflicts_and_bad_lines(tmp_path):
+    from whisperplus.evaluate import SpellingList
+    bad = {"color colour\ncolor hue\n": "already in another line",
+           "colour\n": "at least two", "recognise re-cognize\n": "single word"}
+    for text, msg in bad.items():
+        f = tmp_path / "b.txt"
+        f.write_text(text)
+        with pytest.raises(ValueError, match=msg):
+            SpellingList(f)
+
+
+def test_spelling_score_is_extra_and_fingerprinted(tmp_path):
+    from whisperplus.evaluate import LOG_HEADER, SpellingList, append_log, score_pairs
+    f = tmp_path / "sp.txt"
+    f.write_text("recognising recognizing\n")
+    sp = SpellingList(f)
+    ref, hyp = tmp_path / "r.txt", tmp_path / "h.json"
+    ref.write_text("we are recognising it")
+    hyp.write_text('{"text": "we are recognizing it"}')
+    plain = score_pairs([("c", ref, hyp)])
+    adj = score_pairs([("c", ref, hyp)], spelling=sp)
+    assert plain[0]["wer"] == adj[0]["wer"] == 25.0          # ordinary score identical
+    assert "wer_spelling" not in plain[0] and adj[0]["wer_spelling"] == 0.0
+    assert adj[-1]["wer_spelling"] == 0.0                     # ALL row too
+    log = append_log(adj, tmp_path / "res.csv", "m", spelling_fingerprint=sp.fingerprint)
+    row = log.read_text().splitlines()[1].split(",")
+    assert row[LOG_HEADER.index("spelling_list")] == sp.fingerprint and len(sp.fingerprint) == 12
+    f.write_text("recognising recognizing\ncolour color\n")
+    assert SpellingList(f).fingerprint != sp.fingerprint       # a changed list is visible
+
+
+def test_example_spelling_list_loads():
+    from whisperplus.evaluate import SpellingList
+    sp = SpellingList(Path(__file__).parent.parent / "spelling.example.txt")
+    assert sp.canon["recognizing"] == "recognising" and "were" not in sp.canon
