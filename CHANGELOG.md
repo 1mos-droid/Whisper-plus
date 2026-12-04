@@ -4,9 +4,16 @@ All notable changes to whisper-plus. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
-Scoring only. Transcription is unchanged from v0.2.1, which stays the baseline for the pilot.
+Transcription text is unchanged from v0.2.1, which stays the baseline for the pilot. This adds the foundations for the review screen, and scoring fixes.
 
 ### Added
+- **Review page** (`whisperplus review transcript.json --audio rec.mp3 --glossary course.txt`), served on 127.0.0.1 only. Click a word to hear it in context, shift-click a phrase, type the fix. Corrections show next to the struck-out original and can be undone. "Export corrected transcript" writes `<name>.reviewed.*`; the original JSON is never changed.
+- **Correction log** (`<name>.review.json`), saved as you go:
+  - every correction, with the original and edited text;
+  - active review time for the whole clip, including listening and the time before the first edit, plus listening time and time-to-first-edit on their own;
+  - glossary additions, which only happen when you tick the box.
+- **Per-word confidence with its source**, or null. Verified that sherpa-onnx returns token log-probabilities for Parakeet (`parakeet-onnx:min_token_prob`, the lowest token probability in each word); the Whisper ONNX path returns none. Approximate timestamps stay null rather than "low", and glossary corrections never inherit the replaced word's score. Not shown in the review page yet.
+- **CI:** the fast regression suite runs on every push and pull request (Python 3.10 and 3.12). Real-model tests run separately: weekly, on release tags, or on demand.
 - **Wrongly added terms.** `eval` and `benchmark` count glossary terms that appear in the transcript but weren't spoken, including terms never said in the clip at all. This catches the vocabulary pushing names into stretches where they don't belong. Shown as "wrongly added" next to "terms right", and saved as `term_false` in the results log.
 - **Term scoring is by position.** The transcript is aligned to the reference word by word, and a term only counts as right where it lines up with the same term. A name dropped in one place and inserted in another now scores one miss and one wrong insertion, instead of cancelling out.
 

@@ -33,3 +33,6 @@ whisperplus = "whisperplus.cli:main"
 
 [tool.setuptools]
 packages = ["whisperplus"]
+
+[tool.setuptools.package-data]
+whisperplus = ["review_ui/*.html"]

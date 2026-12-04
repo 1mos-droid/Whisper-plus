@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Review transcript</title>
+<style>
+  :root {
+    --page: #F6F7F4;
+    --sheet: #FFFFFF;
+    --ink: #1C2430;
+    --ink-soft: #5B6573;
+    --rule: #D9DED6;
+    --del: #B3261E;
+    --ins: #2350B8;
+    --mark: #FFE27A;
+    --select: #DCE6FA;
+    --serif: Charter, "Bitstream Charter", "Iowan Old Style", "Sitka Text", Georgia, serif;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--page); color: var(--ink); }
+  body { font-family: var(--sans); font-size: 15px; line-height: 1.45; }
+  button, input { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--ins); outline-offset: 2px; }
+
+  /* top bar */
+  .bar {
+    position: sticky; top: 0; z-index: 5;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px;
+    padding: 12px 24px; background: var(--page); border-bottom: 1px solid var(--rule);
+  }
+  .bar h1 { font-size: 17px; font-weight: 600; margin: 0; margin-right: auto; overflow-wrap: anywhere; }
+  .stat { color: var(--ink-soft); white-space: nowrap; }
+  .stat b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .btn {
+    border: 1px solid var(--ink); background: var(--ink); color: #fff;
+    padding: 7px 14px; border-radius: 6px; cursor: pointer;
+  }
+  .btn.quiet { background: transparent; color: var(--ink); border-color: var(--rule); }
+  .btn:disabled { opacity: .45; cursor: default; }
+
+  /* player */
+  .player { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 24px; border-bottom: 1px solid var(--rule); }
+  .player .time { font-variant-numeric: tabular-nums; color: var(--ink-soft); min-width: 110px; }
+  .player input[type=range] { flex: 1 1 160px; min-width: 0; accent-color: var(--ink); }
+  .player select { font: inherit; padding: 4px; border: 1px solid var(--rule); border-radius: 6px; background: var(--sheet); }
+
+  /* layout */
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 32px; padding: 28px 24px 200px; max-width: 1180px; margin: 0 auto; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; } .rail { position: static !important; } }
+
+  /* transcript */
+  .sheet { background: var(--sheet); border: 1px solid var(--rule); border-radius: 4px; padding: 36px 44px; }
+  @media (max-width: 600px) { .sheet { padding: 22px 18px; } .bar, .player { padding-left: 14px; padding-right: 14px; } }
+  .seg { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 4px 16px; margin: 0 0 18px; }
+  @media (max-width: 600px) { .seg { grid-template-columns: 44px minmax(0, 1fr); gap: 2px 10px; } .text { font-size: 18px; } }
+  .seg .when {
+    font-family: var(--sans); font-size: 13px; color: var(--ink-soft); text-align: right;
+    padding-top: 4px; font-variant-numeric: tabular-nums; background: none; border: 0; cursor: pointer;
+  }
+  .seg .when:hover { color: var(--ink); }
+  .seg .who { display: block; font-family: var(--sans); font-size: 13px; font-weight: 600; color: var(--ink-soft); margin-bottom: 2px; }
+  .text { font-family: var(--serif); font-size: 19px; line-height: 1.7; max-width: 66ch; }
+  .w { cursor: pointer; border-radius: 3px; padding: 0 1px; }
+  .w:hover { background: #EEF1EA; }
+  .w.sel { background: var(--select); }
+  .w.now { background: var(--mark); }
+  .w.approx { text-decoration: underline dotted var(--ink-soft); text-underline-offset: 4px; }
+  .coarse { cursor: pointer; }
+  .coarse.sel { background: var(--select); }
+  .fix { cursor: pointer; }
+  .fix del { color: var(--del); text-decoration-thickness: 2px; }
+  .fix ins { color: var(--ins); text-decoration: none; border-bottom: 2px solid var(--ins); margin-left: 3px; }
+  .fix.sel ins, .fix.sel del { background: var(--select); }
+  .note { font-family: var(--sans); color: var(--ink-soft); font-size: 13px; }
+
+  /* changes rail */
+  .rail { position: sticky; top: 140px; align-self: start; }
+  .rail h2 { font-size: 15px; font-weight: 600; margin: 0 0 4px; }
+  .rail p { margin: 0 0 12px; color: var(--ink-soft); font-size: 13px; }
+  .rail ol { list-style: none; margin: 0; padding: 0; max-height: 60vh; overflow: auto; }
+  .rail li { padding: 10px 0; border-top: 1px solid var(--rule); }
+  .rail li button { all: unset; cursor: pointer; display: block; width: 100%; }
+  .rail li button:focus-visible { outline: 2px solid var(--ins); }
+  .rail .was { color: var(--del); text-decoration: line-through; }
+  .rail .now-t { color: var(--ins); }
+  .rail .meta { font-size: 12px; color: var(--ink-soft); margin-top: 2px; }
+
+  /* edit panel */
+  .edit {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;
+    background: var(--sheet); border-top: 2px solid var(--ink);
+    padding: 16px 24px 20px; display: none;
+    box-shadow: 0 -8px 24px rgba(28, 36, 48, .08);
+  }
+  .edit.open { display: block; }
+  .edit .row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; max-width: 1132px; margin: 0 auto; }
+  .edit .orig { width: 100%; max-width: 1132px; margin: 0 auto 10px; color: var(--ink-soft); }
+  .edit .orig q { font-family: var(--serif); color: var(--ink); font-size: 17px; quotes: "\201C" "\201D"; }
+  .edit input[type=text] {
+    flex: 1 1 320px; font-family: var(--serif); font-size: 19px; padding: 8px 10px;
+    border: 1px solid var(--ink-soft); border-radius: 6px; background: #fff;
+  }
+  .edit label { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); }
+  .edit .hint { width: 100%; max-width: 1132px; margin: 8px auto 0; font-size: 12px; color: var(--ink-soft); }
+
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--ink); color: #fff;
+           padding: 10px 16px; border-radius: 6px; display: none; z-index: 20; max-width: 90vw; }
+  .toast.show { display: block; }
+  .empty { font-family: var(--serif); font-size: 19px; color: var(--ink-soft); }
+  @media (prefers-reduced-motion: no-preference) { .w { transition: background-color .12s; } }
+</style>
+</head>
+<body>
+<header class="bar">
+  <h1 id="title">Loading transcript</h1>
+  <span class="stat">Review time <b id="active">0:00</b></span>
+  <span class="stat">Corrections <b id="count">0</b></span>
+  <button class="btn" id="export" type="button">Export corrected transcript</button>
+</header>
+
+<div class="player" id="player">
+  <button class="btn quiet" id="playpause" type="button" aria-label="Play">Play</button>
+  <span class="time" id="clock">0:00 / 0:00</span>
+  <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Position in recording">
+  <select id="rate" aria-label="Playback speed">
+    <option value="0.75">0.75×</option><option value="1" selected>1×</option>
+    <option value="1.25">1.25×</option><option value="1.5">1.5×</option>
+  </select>
+</div>
+<audio id="audio" preload="auto" src="/audio"></audio>
+
+<main>
+  <article class="sheet" id="sheet" aria-label="Transcript"></article>
+  <aside class="rail" aria-labelledby="changes-h">
+    <h2 id="changes-h">Changes</h2>
+    <p id="changes-p">Click any word to hear it. Shift-click to select a phrase, then type the correction.</p>
+    <ol id="changes"></ol>
+  </aside>
+</main>
+
+<section class="edit" id="edit" aria-label="Correct the selected words">
+  <div class="orig">Heard as <q id="orig"></q></div>
+  <div class="row">
+    <input type="text" id="fix" aria-label="Correction" autocomplete="off" spellcheck="true">
+    <label id="glosslabel"><input type="checkbox" id="gloss"> Add to course glossary</label>
+    <button class="btn" id="save" type="button">Save correction</button>
+    <button class="btn quiet" id="replay" type="button">Play again</button>
+    <button class="btn quiet" id="revert" type="button">Undo correction</button>
+    <button class="btn quiet" id="close" type="button">Close</button>
+  </div>
+  <div class="hint">Enter saves. Esc closes. Leave the box empty to delete the words.</div>
+</section>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(() => {
+  const PAD = 1.5;            // seconds of audio played before and after a word
+  const IDLE_MS = 60000;      // no input and no audio for this long = not reviewing
+  const TICK_MS = 5000;
+
+  const $ = (id) => document.getElementById(id);
+  const audio = $("audio"), sheet = $("sheet");
+  let S = null;               // server state
+  let sel = null;             // {kind:"words", start, end} | {kind:"segment", index} | {fix: id}
+  let anchor = null;          // first word of a shift-click range
+  let stopAt = null;          // pause playback here (seconds)
+  let wordEls = [];           // word index -> element (when not covered by a correction)
+
+  const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(s % 60).padStart(2, "0");
+    return h ? `${h}:${String(m).padStart(2, "0")}:${x}` : `${m}:${x}`; };
+  const toast = (msg) => { const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("show"), 3200); };
+  const api = async (path, body) => {
+    const r = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.error || `request failed (${r.status})`);
+    return data;
+  };
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+
+  // ---------------------------------------------------------------- render
+  function render() {
+    $("title").textContent = S.name;
+    document.title = `Review: ${S.name}`;
+    $("count").textContent = S.corrections.length;
+    $("glosslabel").hidden = !S.glossary;
+    if (!S.has_audio) $("player").innerHTML = '<span class="note">No recording loaded. Start the review with --audio to listen while you correct.</span>';
+
+    const fixByStart = new Map(), fixBySeg = new Map();
+    for (const c of S.corrections) (c.target.kind === "words" ? fixByStart.set(c.target.start, c) : fixBySeg.set(c.target.index, c));
+
+    sheet.replaceChildren();
+    wordEls = [];
+    if (S.status === "no_speech" || !S.segments.length) {
+      sheet.append(el("p", "empty", "No speech was found in this recording, so there is nothing to correct."));
+    }
+    let lastSpeaker = null;
+    for (const seg of S.segments) {
+      const row = el("div", "seg");
+      const when = el("button", "when", fmt(seg.start));
+      when.type = "button"; when.title = "Play from here";
+      when.onclick = () => playRange(seg.start, null);
+      const body = el("div");
+      if (seg.speaker && seg.speaker !== lastSpeaker) body.append(el("span", "who", seg.speaker));
+      lastSpeaker = seg.speaker || lastSpeaker;
+      const text = el("div", "text");
+
+      if (!seg.word_indices.length) {               // no word timings: the whole segment is one unit
+        const c = fixBySeg.get(seg.index);
+        if (c) text.append(fixEl(c));
+        else {
+          const span = el("span", "coarse", seg.text);
+          span.title = "No word timings here: select the whole passage";
+          span.dataset.seg = seg.index;
+          span.onclick = () => select({ kind: "segment", index: seg.index }, seg.start, seg.end);
+          text.append(span);
+        }
+      } else {
+        const idx = seg.word_indices;
+        for (let k = 0; k < idx.length; k++) {
+          const i = idx[k];
+          const c = fixByStart.get(i);
+          if (c) {                                      // a correction covers words i..end
+            text.append(fixEl(c), " ");
+            while (k + 1 < idx.length && idx[k + 1] <= c.target.end) k++;
+            continue;
+          }
+          if (S.corrections.some((x) => x.target.kind === "words" && i > x.target.start && i <= x.target.end)) continue;
+          const w = S.words[i];
+          const span = el("span", "w" + (w.approx ? " approx" : ""), w.text);
+          span.dataset.i = i;
+          if (w.approx) span.title = "Time estimated";
+          span.onclick = (ev) => clickWord(i, ev.shiftKey);
+          wordEls[i] = span;
+          text.append(span, " ");
+        }
+      }
+      body.append(text);
+      row.append(when, body);
+      sheet.append(row);
+    }
+    paintSelection();
+    renderChanges();
+  }
+
+  function fixEl(c) {
+    const span = el("span", "fix");
+    span.dataset.fix = c.id;
+    if (c.original) span.append(el("del", null, c.original));
+    if (c.edited) span.append(el("ins", null, c.edited));
+    span.title = c.added_to_glossary ? "Corrected and added to the glossary" : "Corrected";
+    span.onclick = () => { const [a, b] = spanTimes(c.target); select({ fix: c.id }, a, b); };
+    if (sel && sel.fix === c.id) span.classList.add("sel");
+    return span;
+  }
+
+  function renderChanges() {
+    const ol = $("changes");
+    ol.replaceChildren();
+    $("changes-p").textContent = S.corrections.length
+      ? "Click a change to hear it again or undo it."
+      : "Click any word to hear it. Shift-click to select a phrase, then type the correction.";
+    for (const c of S.corrections) {
+      const li = el("li"), b = el("button");
+      b.type = "button";
+      const [a] = spanTimes(c.target);
+      if (c.original) b.append(el("span", "was", c.original), " ");
+      b.append(el("span", "now-t", c.edited || "(deleted)"));
+      b.append(el("div", "meta", `${fmt(a)}${c.added_to_glossary ? ", added to glossary" : ""}`));
+      b.onclick = () => { const [x, y] = spanTimes(c.target); select({ fix: c.id }, x, y); const n = sheet.querySelector(`[data-fix="${c.id}"]`); if (n) n.scrollIntoView({ block: "center", behavior: "smooth" }); };
+      li.append(b);
+      ol.append(li);
+    }
+  }
+
+  function spanTimes(t) {
+    if (t.kind === "segment") { const s = S.segments[t.index]; return [s.start, s.end]; }
+    return [S.words[t.start].start, S.words[t.end].end];
+  }
+
+  // ------------------------------------------------------------- selecting
+  function clickWord(i, extend) {
+    if (extend && anchor !== null) {
+      const a = Math.min(anchor, i), b = Math.max(anchor, i);
+      if (S.corrections.some((c) => c.target.kind === "words" && !(c.target.end < a || b < c.target.start))) {
+        toast("That range overlaps a saved correction. Undo it first, or select around it.");
+        return;
+      }
+      select({ kind: "words", start: a, end: b }, S.words[a].start, S.words[b].end);
+    } else {
+      anchor = i;
+      select({ kind: "words", start: i, end: i }, S.words[i].start, S.words[i].end);
+    }
+  }
+
+  function select(target, start, end) {
+    sel = target;
+    paintSelection();
+    openEditor();
+    playRange(start, end);
+  }
+
+  function paintSelection() {
+    sheet.querySelectorAll(".sel").forEach((n) => n.classList.remove("sel"));
+    if (!sel) return;
+    if (sel.kind === "words") for (let i = sel.start; i <= sel.end; i++) wordEls[i] && wordEls[i].classList.add("sel");
+    if (sel.fix) { const n = sheet.querySelector(`[data-fix="${sel.fix}"]`); n && n.classList.add("sel"); }
+    if (sel.kind === "segment") { const n = sheet.querySelector(`[data-seg="${sel.index}"]`); n && n.classList.add("sel"); }
+  }
+
+  function currentCorrection() { return sel && sel.fix ? S.corrections.find((c) => c.id === sel.fix) : null; }
+
+  function openEditor() {
+    const c = currentCorrection();
+    let original, value;
+    if (c) { original = c.original; value = c.edited; }
+    else if (sel.kind === "words") { original = S.words.slice(sel.start, sel.end + 1).map((w) => w.text).join(" "); value = original; }
+    else { original = S.segments[sel.index].text; value = original; }
+    $("orig").textContent = original || "(nothing)";
+    $("fix").value = value;
+    $("gloss").checked = false;               // adding to the glossary is always a fresh, explicit choice
+    $("revert").hidden = !c;
+    $("edit").classList.add("open");
+    $("fix").focus();
+    $("fix").select();
+  }
+
+  function closeEditor() { $("edit").classList.remove("open"); sel = null; paintSelection(); }
+
+  async function save() {
+    const c = currentCorrection();
+    const target = c ? c.target : sel;
+    const edited = $("fix").value.trim();
+    const original = c ? c.original : $("orig").textContent;
+    if (!c && edited === original) { closeEditor(); return; }
+    try {
+      const r = await api("/api/correct", { target, edited, add_to_glossary: $("gloss").checked, activity: takePending() });
+      S = r.state;
+      baseActive = S.timing.active_seconds;
+      sel = null;
+      render();
+      $("edit").classList.remove("open");
+      toast(r.correction.added_to_glossary ? `Saved. "${r.correction.edited}" added to the glossary.` : "Correction saved.");
+    } catch (e) { toast(e.message); }
+  }
+
+  async function revert() {
+    const c = currentCorrection();
+    if (!c) return;
+    try {
+      const r = await api("/api/revert", { id: c.id, activity: takePending() });
+      S = r.state; sel = null; render(); $("edit").classList.remove("open");
+      toast("Correction undone. The original words are back.");
+    } catch (e) { toast(e.message); }
+  }
+
+  // --------------------------------------------------------------- audio
+  function playRange(start, end) {
+    if (!S.has_audio) return;
+    audio.currentTime = Math.max(0, start - PAD);
+    stopAt = end == null ? null : end + PAD;
+    audio.play().catch(() => toast("Press Play to allow audio in this browser."));
+  }
+
+  const starts = () => S.words.map((w) => w.start);
+  let startCache = null, nowEl = null;
+  function wordAt(t) {               // last word starting at or before t (binary search)
+    startCache = startCache || starts();
+    let lo = 0, hi = startCache.length - 1, ans = -1;
+    while (lo <= hi) { const m = (lo + hi) >> 1; if (startCache[m] <= t) { ans = m; lo = m + 1; } else hi = m - 1; }
+    return ans >= 0 && t <= S.words[ans].end + 0.15 ? ans : -1;
+  }
+
+  audio.addEventListener("timeupdate", () => {
+    const t = audio.currentTime;
+    if (stopAt !== null && t >= stopAt) { audio.pause(); stopAt = null; }
+    $("clock").textContent = `${fmt(t)} / ${fmt(audio.duration || S.duration)}`;
+    if (!seeking) $("seek").value = audio.duration ? Math.round(1000 * t / audio.duration) : 0;
+    const i = wordAt(t);
+    const n = i >= 0 ? wordEls[i] : null;
+    if (n !== nowEl) { nowEl && nowEl.classList.remove("now"); n && n.classList.add("now"); nowEl = n; }
+  });
+  audio.addEventListener("play", () => { $("playpause").textContent = "Pause"; $("playpause").setAttribute("aria-label", "Pause"); });
+  audio.addEventListener("pause", () => { $("playpause").textContent = "Play"; $("playpause").setAttribute("aria-label", "Play"); });
+  audio.addEventListener("error", () => { if (S && S.has_audio) toast("The recording could not be played in this browser."); });
+
+  let seeking = false;
+  $("seek").addEventListener("input", () => { seeking = true; });
+  $("seek").addEventListener("change", () => { if (audio.duration) audio.currentTime = audio.duration * $("seek").value / 1000; seeking = false; stopAt = null; });
+  $("playpause").onclick = () => { stopAt = null; audio.paused ? audio.play() : audio.pause(); };
+  $("rate").onchange = () => { audio.playbackRate = parseFloat($("rate").value); };
+
+  // ------------------------------------------------------------ controls
+  $("save").onclick = save;
+  $("revert").onclick = revert;
+  $("close").onclick = closeEditor;
+  $("replay").onclick = () => { const c = currentCorrection(); const t = c ? c.target : sel; if (!t) return; const [a, b] = spanTimes(t); playRange(a, b); };
+  $("fix").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); save(); }
+    if (e.key === "Escape") { e.preventDefault(); closeEditor(); }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.target.matches("input, select, textarea, button")) return;
+    if (e.key === " ") { e.preventDefault(); stopAt = null; audio.paused ? audio.play() : audio.pause(); }
+    if (e.key === "Escape") closeEditor();
+  });
+  $("export").onclick = async () => {
+    try {
+      const r = await api("/api/export", { activity: takePending() });
+      const names = r.written.map((p) => p.split(/[\\/]/).pop()).join(", ");
+      toast(`Exported ${names}`);
+    } catch (e) { toast(e.message); }
+  };
+
+  // --------------------------------------------------- active review time
+  // Counted while this page is visible AND you are using it: audio playing,
+  // or any input (click, key, scroll) in the last minute. That includes
+  // listening and reading before the first edit.
+  let lastInput = Date.now(), lastTick = performance.now(), pendActive = 0, pendListen = 0, baseActive = 0;
+  ["pointerdown", "keydown", "wheel", "scroll", "touchstart"].forEach((ev) =>
+    addEventListener(ev, () => { lastInput = Date.now(); }, { passive: true, capture: true }));
+
+  function tick() {
+    const now = performance.now(), dt = (now - lastTick) / 1000;
+    lastTick = now;
+    const playing = !audio.paused && !audio.ended;
+    const visible = document.visibilityState === "visible";
+    if (visible && (playing || Date.now() - lastInput < IDLE_MS)) {
+      pendActive += Math.min(dt, 30);
+      if (playing) pendListen += Math.min(dt, 30);
+    }
+    $("active").textContent = fmt(baseActive + pendActive);
+  }
+
+  // Hand over the not-yet-reported review time, so the server counts it
+  // BEFORE it records a correction (time-to-first-edit must be exact).
+  function takePending() {
+    tick();
+    const a = { active: pendActive, listening: pendListen };
+    baseActive += pendActive;
+    pendActive = 0; pendListen = 0;
+    return a;
+  }
+
+  function flush(beacon) {
+    tick();
+    if (pendActive <= 0) return;
+    const body = JSON.stringify({ active: pendActive, listening: pendListen });
+    baseActive += pendActive;
+    pendActive = 0; pendListen = 0;
+    if (beacon && navigator.sendBeacon) navigator.sendBeacon("/api/activity", body);
+    else api("/api/activity", JSON.parse(body)).then((r) => { baseActive = r.timing.active_seconds; }).catch(() => {});
+  }
+
+  setInterval(tick, 1000);
+  setInterval(() => flush(false), TICK_MS);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flush(true); else lastTick = performance.now(); });
+  addEventListener("pagehide", () => flush(true));
+
+  // ---------------------------------------------------------------- start
+  api("/api/state").then((s) => {
+    S = s;
+    baseActive = S.timing.active_seconds || 0;
+    $("active").textContent = fmt(baseActive);
+    $("clock").textContent = `0:00 / ${fmt(S.duration)}`;
+    render();
+  }).catch((e) => { sheet.replaceChildren(el("p", "empty", `The transcript could not be loaded: ${e.message}`)); });
+})();
+</script>
+</body>
+</html>

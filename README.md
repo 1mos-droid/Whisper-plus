@@ -94,6 +94,26 @@ whisperplus benchmark --audio bench/audio --refs bench/refs \
 
 **Speaker labels:** `--diarize` uses the built-in ONNX engine (pyannote's segmentation model plus TitaNet voice embeddings, downloaded from GitHub, no account needed). If it finds the wrong number of speakers, pass `--num-speakers N` or adjust `--diarize-threshold`. For hard audio, `--diarize-engine pyannote` needs a free Hugging Face token (`HF_TOKEN`) and accepted terms on [pyannote/speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1).
 
+## Reviewing a transcript
+
+```bash
+whisperplus review outputs/lecture.json --audio lecture.mp3 --glossary course.txt
+```
+
+This opens a page in your browser, served from your own computer (`127.0.0.1` only). Nothing is uploaded.
+
+- **Listen:** click any word to hear it with 1.5 seconds either side. Shift-click selects a phrase. Space plays and pauses, and the yellow highlight follows the audio word by word.
+- **Correct:** type the fix and press Enter. The original stays visible, struck through next to your correction, and every change is listed beside the transcript with an undo.
+- **Glossary:** a correction goes into the glossary file only when you tick "Add to course glossary" for it.
+- **Export:** "Export corrected transcript" writes `lecture.reviewed.json/.txt/.srt/.vtt`. Your original `lecture.json` is never changed.
+
+Everything is saved as you go to `lecture.review.json`, next to the transcript:
+- **Corrections:** each one with the original and edited text.
+- **Review time:** active time for the whole clip, counted while the page is visible and you're listening or using it. It includes listening and the time before your first edit. Listening time and time-to-first-edit are also recorded separately.
+- **Glossary additions:** the terms you chose to add.
+
+Words you correct get estimated timings and no confidence score, because they're your words, not the model's. The JSON also stores each word's `confidence` and its `confidence_source` where the model provides one; `parakeet-onnx` does, the Whisper ONNX baseline doesn't. The page doesn't use these scores yet. Flagging doubtful words waits until the pilot shows it saves time.
+
 ## Proving it on your own audio
 
 1. **Clips:** collect a few 2–5 minute clips: a lecture, a sermon, a WhatsApp voice note and a meeting. Include names, numbers, quiet voices and code-switching (Twi, Ewe) if you can. Get consent from the speakers.
@@ -121,8 +141,12 @@ whisperplus/
   evaluate.py      WER scoring (missing clips count), results log
   downloads.py     model downloads: locked, retried, size-checked, atomic
   pipeline.py      wires the stages; optional stages can fail without losing the transcript
-  cli.py           whisperplus command: transcribe, eval, benchmark, doctor
+  review.py        correction log, review time, explicit glossary additions, export
+  review_server.py local review server (127.0.0.1, standard library only)
+  review_ui/       the review page (one HTML file, works offline)
+  cli.py           whisperplus command: transcribe, eval, benchmark, review, doctor
 tests/          pytest -q   (real models: WHISPERPLUS_RUN_MODELS=1 pytest -q tests/test_models.py)
+.github/        CI: fast tests on every push and PR; real-model tests weekly, on tags, or on demand
 ```
 
 ## Known limits

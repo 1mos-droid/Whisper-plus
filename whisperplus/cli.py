@@ -4,6 +4,7 @@
     whisperplus eval --refs bench/refs --hyps outputs
     whisperplus benchmark --audio bench/audio --refs bench/refs \\
         --models whisper-large-v3-onnx,parakeet-onnx
+    whisperplus review outputs/lecture.json --audio lecture.mp3 --glossary course.txt
     whisperplus doctor
 
 Batch rules: every input and setting is checked BEFORE any model loads; each
@@ -351,6 +352,23 @@ def cmd_benchmark(a) -> int:
     return code
 
 
+def cmd_review(a) -> int:
+    """Open the review page for one transcript."""
+    from .review import ReviewSession
+    from .review_server import serve
+
+    t = Path(a.transcript)
+    if not t.is_file() or t.suffix != ".json":
+        raise UsageError("give the .json transcript (it holds the word timings)")
+    if a.audio and not Path(a.audio).is_file():
+        raise UsageError(f"audio not found: {a.audio}")
+    if not a.audio:
+        print("note: no --audio given; you can read and correct, but not listen")
+    session = ReviewSession(t, a.audio, a.glossary)
+    serve(session, port=a.port, open_browser=not a.no_browser)
+    return 0
+
+
 def cmd_doctor(a) -> int:
     """Check the things that most often break a first run."""
     import importlib
@@ -431,6 +449,14 @@ def main(argv=None):
     b.add_argument("--log", default="results.csv")
     _add_pipeline_args(b)
     b.set_defaults(func=cmd_benchmark)
+
+    r = sub.add_parser("review", help="listen and correct a transcript in your browser (local only)")
+    r.add_argument("transcript", help="the .json transcript")
+    r.add_argument("--audio", help="the original recording, to listen while correcting")
+    r.add_argument("--glossary", help="course glossary file; terms are added only when you tick the box")
+    r.add_argument("--port", type=int, default=8765, help="0 = pick a free port")
+    r.add_argument("--no-browser", action="store_true", help="don't open a browser window")
+    r.set_defaults(func=cmd_review)
 
     d = sub.add_parser("doctor", help="check ffmpeg, packages, GPU, disk and models")
     d.set_defaults(func=cmd_doctor)
