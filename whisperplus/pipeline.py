@@ -8,6 +8,7 @@ Reliability rules (each one exists because a test caught the opposite):
   * every chunk's text survives stitching, timed or not (segment.stitch)
   * each file is processed in its own private temp folder, deleted after
   * no speech found -> no model call, status "no_speech"
+  * audio sent but every chunk came back empty -> status "no_text_returned"
   * diarization and cleanup are optional extras: if they fail, the plain
     transcript is still returned, with status "partial" and a warning
 """
@@ -114,6 +115,17 @@ class Config:
             out.append(f"{self.model} isn't biased towards your vocabulary while decoding; "
                        "only the spelling/case fix applies")
         return out
+
+
+def transcript_status(chunks, segments, warnings) -> str:
+    """'no_text_returned' when audio WAS sent to the model and every chunk came
+    back empty: not silence (that's 'no_speech', decided before the model)
+    and not a failure. 'partial' when an optional stage failed. Else 'ok'."""
+    if chunks and not segments:
+        return "no_text_returned"
+    if any(w.startswith(("diarization failed", "cleanup failed")) for w in warnings):
+        return "partial"
+    return "ok"
 
 
 def find_empty_chunks(chunks, results) -> list[dict]:
@@ -274,8 +286,7 @@ class Transcriber:
 
         t["total"] = sum(v for k, v in t.items())
         t["rtfx"] = round(duration / t["total"], 1) if t["total"] else None
-        status = "partial" if any(w.startswith(("diarization failed", "cleanup failed"))
-                                  for w in warnings) else "ok"
+        status = transcript_status(chunks, segments, warnings)
         return Transcript(source=str(path), model=cfg.model, duration=round(duration, 3),
                           segments=segments, words=words, timings=t,
                           status=status, warnings=warnings, skipped=skipped,

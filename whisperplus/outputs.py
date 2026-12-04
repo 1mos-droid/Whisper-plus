@@ -98,6 +98,12 @@ def _vtt_escape(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+# What the .txt says when there are no words, so an empty file can't be
+# mistaken for either case. The scorer strips both labels.
+STATUS_LABELS = {"no_speech": "[no speech detected]",
+                 "no_text_returned": "[no text returned by the model]"}
+
+
 def _skip_line(g: dict, timestamps: bool) -> str:
     stamp = f"[{ts(g['start'], '.')[:8]}] " if timestamps else ""
     return f"{stamp}[not transcribed: {g['seconds']:.1f} s that may contain speech]"
@@ -108,11 +114,12 @@ def to_txt(t: Transcript, timestamps: bool = True) -> str:
     speech appear in place as [not transcribed: ...] so they can't go unseen."""
     items = [(s.start, "seg", s) for s in t.segments] + [(g["start"], "skip", g) for g in t.skipped]
     items.sort(key=lambda x: x[0])
-    if t.status == "no_speech" and not t.skipped:
-        return "[no speech detected]\n"
+    label = STATUS_LABELS.get(t.status)
+    if label and not t.segments and not t.skipped:
+        return label + "\n"
     lines, last_speaker = [], object()
-    if t.status == "no_speech":
-        lines.append("[no speech detected]")
+    if label and not t.segments:
+        lines.append(label)
     for _, kind, x in items:
         if kind == "skip":
             lines.append(_skip_line(x, timestamps))

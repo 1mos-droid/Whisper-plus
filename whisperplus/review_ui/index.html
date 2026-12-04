@@ -208,8 +208,10 @@
 
     sheet.replaceChildren();
     wordEls = [];
-    if ((S.status === "no_speech" || !S.segments.length) && !(S.skipped || []).length) {
-      sheet.append(el("p", "empty", "No speech was found in this recording, so there is nothing to correct."));
+    if (!S.segments.length && !(S.skipped || []).length) {
+      sheet.append(el("p", "empty", S.status === "no_text_returned"
+        ? "The model returned no text for this recording, although audio was sent to it. Listen with Play to check what it contains."
+        : "No speech was found in this recording, so there is nothing to correct."));
     }
     const fixByGap = new Map(S.corrections.filter((c) => c.target.kind === "gap").map((c) => [c.target.index, c]));
     const gapsLeft = (S.skipped || []).map((g, i) => ({ ...g, index: i }));

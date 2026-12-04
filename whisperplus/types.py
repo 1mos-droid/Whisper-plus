@@ -79,8 +79,10 @@ class Transcript:
     segments: list[Segment]
     words: list[Word]
     timings: dict = field(default_factory=dict)  # seconds spent per stage
-    # "ok", "no_speech" (VAD found nothing; ASR skipped) or "partial" (the
-    # transcript is complete but an optional stage such as diarization failed)
+    # "ok", "no_speech" (VAD found nothing; ASR skipped), "no_text_returned"
+    # (audio was sent to the model and every chunk came back empty) or
+    # "partial" (the transcript is complete but an optional stage such as
+    # diarization failed)
     status: str = "ok"
     warnings: list[str] = field(default_factory=list)
     # Stretches left out of the model's input in which a more lenient speech

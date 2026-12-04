@@ -206,12 +206,14 @@ def run_batch(tr, files: list[Path], names: dict[Path, str], out: Path, formats:
 
 
 def _summary(written, failed) -> int:
-    print(f"\n=== {len(written)} transcribed, {len(failed)} failed ===")
+    no_text = sum(1 for _, t in written if t.status == "no_text_returned")
+    extra = f" ({no_text} with no text returned)" if no_text else ""
+    print(f"\n=== {len(written)} transcribed{extra}, {len(failed)} failed ===")
     for f, t in written:
         if t.status != "ok":
-            print(f"  {t.status:<9} {f}")
+            print(f"  {t.status:<16} {f}")
     for f, err in failed:
-        print(f"  FAILED    {f}: {err}")
+        print(f"  {'FAILED':<16} {f}: {err}")
     return 1 if failed else 0
 
 

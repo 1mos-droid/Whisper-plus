@@ -557,3 +557,35 @@ def test_empty_model_responses_are_logged_apart_from_skipped_audio():
     from whisperplus.outputs import to_json, to_txt
     assert json.loads(to_json(t))["empty_chunks"][0]["seconds"] == 1.0
     assert "no text returned" not in to_txt(t)   # logged only: no text-file or UI warning
+
+
+def test_all_chunks_empty_is_no_text_returned_not_ok():
+    from whisperplus.pipeline import transcript_status
+    from whisperplus.outputs import to_txt
+    from whisperplus.evaluate import load_hypothesis_text
+    chunks = [Chunk(0, 5), Chunk(6, 9)]
+    assert transcript_status(chunks, [], []) == "no_text_returned"
+    assert transcript_status(chunks, [], ["diarization failed: x"]) == "no_text_returned"
+    assert transcript_status(chunks, [Segment(0, 1, "hi")], []) == "ok"
+    assert transcript_status(chunks, [Segment(0, 1, "hi")], ["cleanup failed: x"]) == "partial"
+    t = Transcript("x", "m", 9, [], [], status="no_text_returned",
+                   empty_chunks=[{"start": 0, "end": 5, "seconds": 5}])
+    assert to_txt(t) == "[no text returned by the model]\n"
+
+
+def test_no_text_label_is_not_scored_as_speech(tmp_path):
+    from whisperplus.evaluate import load_hypothesis_text, normalise
+    (tmp_path / "a.txt").write_text("[no text returned by the model]\n")
+    assert load_hypothesis_text(tmp_path / "a.txt") == ""
+    (tmp_path / "b.json").write_text('{"status": "no_text_returned", "text": ""}')
+    assert load_hypothesis_text(tmp_path / "b.json") == ""
+    assert normalise("[no text returned by the model] hello") == "hello"
+
+
+def test_batch_summary_names_no_text_returned(tmp_path, capsys):
+    from whisperplus.cli import _summary
+    t = Transcript("a.wav", "m", 9, [], [], status="no_text_returned")
+    code = _summary([(Path("a.wav"), t)], [])
+    out = capsys.readouterr().out
+    assert code == 0 and "1 transcribed (1 with no text returned), 0 failed" in out
+    assert "no_text_returned" in out

@@ -44,7 +44,8 @@ SPEAKER_RE = re.compile(r"^\s*speaker \d+:\s*", re.IGNORECASE | re.MULTILINE)
 
 
 def normalise(text: str) -> str:
-    text = text.replace(NO_SPEECH_LABEL, " ")  # our own label, not speech
+    for label in OUR_LABELS:                    # our own labels, not speech
+        text = text.replace(label, " ")
     text = SKIP_RE.sub(" ", text)               # [not transcribed: ...] markers
     text = TIMESTAMP_RE.sub("", text)   # strip our own [00:01:23] stamps
     text = SPEAKER_RE.sub("", text)     # and "Speaker 1:" labels
@@ -152,6 +153,8 @@ class PairingError(ValueError):
 
 
 NO_SPEECH_LABEL = "[no speech detected]"
+NO_TEXT_LABEL = "[no text returned by the model]"
+OUR_LABELS = (NO_SPEECH_LABEL, NO_TEXT_LABEL)
 
 
 def load_hypothesis_text(path: Path) -> str:
@@ -165,14 +168,14 @@ def load_hypothesis_text(path: Path) -> str:
     path = Path(path)
     if path.suffix == ".json":
         data = json.loads(path.read_text(encoding="utf-8"))
-        if data.get("status") == "no_speech":
+        if data.get("status") in ("no_speech", "no_text_returned"):
             return ""
         if "text" in data:
             return data["text"]
         return " ".join(seg.get("text", "") for seg in data.get("segments", []))
     text = path.read_text(encoding="utf-8")
     text = SKIP_RE.sub(" ", text)
-    return "" if text.strip() == NO_SPEECH_LABEL else text
+    return "" if text.strip() in OUR_LABELS else text
 
 
 def _candidates(clip_id: str, hyps_dir: Path) -> dict[str, Path]:
