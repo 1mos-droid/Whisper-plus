@@ -374,3 +374,33 @@ def test_cache_requires_every_model_file(tmp_path, monkeypatch):
     marker.unlink()
     (folder / "joiner.int8.onnx").write_bytes(b"x")
     assert "too small" in " ".join(d.missing_files("parakeet-v2-int8"))
+
+
+def test_glossary_terms_wrongly_added_are_counted():
+    from whisperplus.evaluate import term_counts
+    glossary = ["Legon", "Kokrobitey", "CHEMSA"]
+    ref = "We meet at Legon on Friday. The lab opens at noon."
+    hyp = "We meet at Legon on Friday. The CHEMSA lab opens at Kokrobitey noon."
+    assert term_counts(ref, hyp, glossary) == {"term_hits": 1, "term_total": 1, "term_false": 2}
+    # a term said once but written twice: one right, one wrongly added
+    assert term_counts("Legon is big", "Legon Legon is big", glossary)["term_false"] == 1
+
+
+def test_repeated_terms_are_all_counted():
+    from whisperplus.evaluate import term_counts
+    # " legon legon ".count(" legon ") == 1 was undercounting
+    c = term_counts("legon legon legon", "legon legon", ["Legon"])
+    assert (c["term_hits"], c["term_total"], c["term_false"]) == (2, 3, 0)
+
+
+def test_results_log_never_mixes_column_layouts(tmp_path):
+    from whisperplus.evaluate import LOG_HEADER, append_log
+    log = tmp_path / "results.csv"
+    log.write_text("date,model,old,columns\n")
+    (tmp_path / "results.v2.csv").write_text("date,model,other,old,columns\n")
+    row = {"file": "a", "wer": 1.0, "substitutions": 0, "deletions": 0, "insertions": 0,
+           "ref_words": 1, "term_hits": 0, "term_total": 0, "term_false": 0}
+    written = append_log([row], log, "m")
+    assert written.name == "results.v3.csv"
+    assert written.read_text().splitlines()[0].split(",") == LOG_HEADER
+    assert append_log([row], log, "m") == written  # later runs append to the same file

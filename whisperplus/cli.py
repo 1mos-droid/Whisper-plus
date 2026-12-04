@@ -344,7 +344,8 @@ def cmd_benchmark(a) -> int:
     for m, r in sorted(summary, key=lambda x: (x[1]["wer"] is None, x[1]["wer"] or 0)):
         wer = "n/a" if r["wer"] is None else f"{r['wer']:.2f}%"
         ta = term_acc(r)
-        ta = f"   terms {r['term_hits']}/{r['term_total']} ({ta}%)" if ta is not None else ""
+        ta = (f"   terms right {r['term_hits']}/{r['term_total']} ({ta}%), "
+              f"wrongly added {r.get('term_false', 0)}") if ta is not None or r.get("term_false") else ""
         miss = f"  ({r['missing']} clip(s) MISSING, counted as 100% wrong)" if r.get("missing") else ""
         print(f"{m:<32}{wer:>8}{ta}{miss}")
     return code

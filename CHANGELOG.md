@@ -2,6 +2,17 @@
 
 All notable changes to whisper-plus. Versions follow [semantic versioning](https://semver.org/); before 1.0, minor versions may change behaviour.
 
+## [Unreleased]
+
+Scoring only. Transcription is unchanged from v0.2.1, which stays the baseline for the pilot.
+
+### Added
+- **Wrongly added terms.** `eval` and `benchmark` count glossary terms that appear in the transcript but weren't spoken, including terms never said in the clip at all. This catches the vocabulary pushing names into stretches where they don't belong. Shown as "wrongly added" next to "terms right", and saved as `term_false` in the results log.
+
+### Fixed
+- **Repeated terms are counted correctly.** "Legon Legon" now counts as two occurrences; before, a term spoken several times in a row was undercounted.
+- **Results logs never mix column layouts.** A run with new columns starts `results.v3.csv` and so on, instead of appending to an older file.
+
 ## [0.2.1] - 2026-12-04
 
 A correctness pass from the review of v0.2.0, plus a name-accuracy score. **Use this version for benchmarking**: earlier versions could score the wrong transcript.
@@ -68,6 +79,7 @@ First release.
 - `whisperplus transcribe`, `eval` and `benchmark` commands.
 - A one-click Colab notebook.
 
+[Unreleased]: https://github.com/1mos-droid/Whisper-plus/compare/v0.2.1...main
 [0.2.1]: https://github.com/1mos-droid/Whisper-plus/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/1mos-droid/Whisper-plus/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/1mos-droid/Whisper-plus/releases/tag/v0.1.0

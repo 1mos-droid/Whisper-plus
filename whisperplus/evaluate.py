@@ -81,26 +81,41 @@ def score(reference: str, hypothesis: str) -> dict:
     }
 
 
-def term_hits(reference: str, hypothesis: str, terms: list[str]) -> tuple[int, int]:
-    """Name/term accuracy: of the glossary terms SPOKEN in the reference, how
-    many did the transcript get right? Returns (hits, total).
+def _count_phrase(text: str, phrase: str) -> int:
+    """Whole-phrase occurrences in normalised text ('legon legon' counts 2)."""
+    return len(re.findall(r"(?<!\S)" + re.escape(phrase) + r"(?!\S)", text))
 
-    Each term is matched as a whole phrase after the same normalisation as
-    WER (case, punctuation and number spelling ignored). A term said 3 times
-    and transcribed twice counts 2 of 3. Use a glossary frozen BEFORE looking
-    at the reference transcripts, or the number flatters the vocabulary.
+
+def term_counts(reference: str, hypothesis: str, terms: list[str]) -> dict:
+    """Glossary scores for one clip.
+
+    hits/total: of the glossary terms SPOKEN in the reference, how many the
+                transcript got right (a term said 3 times, transcribed twice,
+                counts 2 of 3).
+    false:      glossary terms in the transcript that were NOT spoken: each
+                appearance beyond the reference's count, for every glossary
+                term, including ones never said in the clip. This catches the
+                vocabulary pushing a name in where it doesn't belong.
+
+    Terms match as whole phrases after the same normalisation as WER. Use a
+    glossary frozen BEFORE reading the reference transcripts.
     """
-    ref, hyp = f" {normalise(reference)} ", f" {normalise(hypothesis)} "
-    hits = total = 0
+    ref, hyp = normalise(reference), normalise(hypothesis)
+    hits = total = false = 0
     for term in dict.fromkeys(t for t in terms if t.strip()):
         nt = normalise(term)
         if not nt:
             continue
-        n_ref = ref.count(f" {nt} ")
-        if n_ref:
-            total += n_ref
-            hits += min(n_ref, hyp.count(f" {nt} "))
-    return hits, total
+        n_ref, n_hyp = _count_phrase(ref, nt), _count_phrase(hyp, nt)
+        total += n_ref
+        hits += min(n_ref, n_hyp)
+        false += max(0, n_hyp - n_ref)
+    return {"term_hits": hits, "term_total": total, "term_false": false}
+
+
+def term_hits(reference: str, hypothesis: str, terms: list[str]) -> tuple[int, int]:
+    c = term_counts(reference, hypothesis, terms)
+    return c["term_hits"], c["term_total"]
 
 
 class PairingError(ValueError):
@@ -212,7 +227,7 @@ def score_pairs(pairs, terms: Optional[list[str]] = None) -> list[dict]:
         else:
             hyp_text = load_hypothesis_text(hyp)
             r = score(ref_text, hyp_text)
-        r["term_hits"], r["term_total"] = term_hits(ref_text, hyp_text, terms or [])
+        r.update(term_counts(ref_text, hyp_text, terms or []))
         rows.append({"file": clip_id, **r})
     if rows:
         total_ref = sum(r["ref_words"] for r in rows)
@@ -228,6 +243,7 @@ def score_pairs(pairs, terms: Optional[list[str]] = None) -> list[dict]:
                      "missing": sum(1 for r in rows if r["status"] == "missing"),
                      "term_hits": sum(r["term_hits"] for r in rows),
                      "term_total": sum(r["term_total"] for r in rows),
+                     "term_false": sum(r["term_false"] for r in rows),
                      "status": "ok"})
     return rows
 
@@ -244,15 +260,15 @@ def term_acc(r: dict) -> Optional[float]:
 def print_table(rows: list[dict], title: str = "") -> None:
     if title:
         print(f"\n{title}")
-    show_terms = any(r.get("term_total") for r in rows)
-    terms_h = f"{'terms':>12}" if show_terms else ""
+    show_terms = any(r.get("term_total") or r.get("term_false") for r in rows)
+    terms_h = f"{'terms right':>13}{'wrongly added':>15}" if show_terms else ""
     print(f"{'clip':<24}{'WER %':>8}{'sub':>6}{'del':>6}{'ins':>6}{'words':>8}{terms_h}  note")
     for r in rows:
         wer = "n/a" if r["wer"] is None else f"{r['wer']:.2f}"
         terms = ""
         if show_terms:
-            terms = f"{r['term_hits']}/{r['term_total']}" if r.get("term_total") else "-"
-            terms = f"{terms:>12}"
+            right = f"{r['term_hits']}/{r['term_total']}" if r.get("term_total") else "-"
+            terms = f"{right:>13}{r.get('term_false', 0):>15}"
         note = []
         if r.get("status") == "missing":
             note.append("MISSING transcript")
@@ -265,8 +281,8 @@ def print_table(rows: list[dict], title: str = "") -> None:
 
 
 LOG_HEADER = ["date", "model", "settings", "clip", "wer", "sub", "del", "ins", "ref_words",
-              "false_speech", "term_hits", "term_total", "term_accuracy", "status",
-              "correction_minutes"]
+              "false_speech", "term_hits", "term_total", "term_accuracy", "term_false",
+              "status", "correction_minutes"]
 
 
 def append_log(rows: list[dict], log_path: str | Path, model: str, settings: str = "") -> Path:
@@ -277,13 +293,16 @@ def append_log(rows: list[dict], log_path: str | Path, model: str, settings: str
     actually feel. A log written by an older version (different columns) is
     left alone and a new file is started next to it.
     """
-    log_path = Path(log_path)
-    if log_path.exists():
+    log_path = original = Path(log_path)
+    n = 2
+    while log_path.exists():  # never mix column layouts in one file
         with log_path.open(encoding="utf-8") as f:
-            header = f.readline().strip().split(",")
-        if header != LOG_HEADER:
-            log_path = log_path.with_name(f"{log_path.stem}.v2{log_path.suffix}")
-            print(f"  note: older results log has different columns; writing to {log_path.name}")
+            if f.readline().strip().split(",") == LOG_HEADER:
+                break
+        log_path = original.with_name(f"{original.stem}.v{n}{original.suffix}")
+        n += 1
+    if log_path != original:
+        print(f"  note: {original.name} has older columns; writing to {log_path.name}")
     new = not log_path.exists()
     with log_path.open("a", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
@@ -294,5 +313,5 @@ def append_log(rows: list[dict], log_path: str | Path, model: str, settings: str
             w.writerow([stamp, model, settings, r["file"], r["wer"], r["substitutions"],
                         r["deletions"], r["insertions"], r["ref_words"],
                         r.get("false_speech", 0), r.get("term_hits", 0), r.get("term_total", 0),
-                        term_acc(r), r.get("status", "ok"), ""])
+                        term_acc(r), r.get("term_false", 0), r.get("status", "ok"), ""])
     return log_path
