@@ -8,6 +8,7 @@ Scoring only. Transcription is unchanged from v0.2.1, which stays the baseline f
 
 ### Added
 - **Wrongly added terms.** `eval` and `benchmark` count glossary terms that appear in the transcript but weren't spoken, including terms never said in the clip at all. This catches the vocabulary pushing names into stretches where they don't belong. Shown as "wrongly added" next to "terms right", and saved as `term_false` in the results log.
+- **Term scoring is by position.** The transcript is aligned to the reference word by word, and a term only counts as right where it lines up with the same term. A name dropped in one place and inserted in another now scores one miss and one wrong insertion, instead of cancelling out.
 
 ### Fixed
 - **Repeated terms are counted correctly.** "Legon Legon" now counts as two occurrences; before, a term spoken several times in a row was undercounted.

@@ -14,6 +14,7 @@ Benchmark layout:
 from __future__ import annotations
 
 import csv
+import difflib
 import json
 import re
 from datetime import datetime
@@ -86,30 +87,50 @@ def _count_phrase(text: str, phrase: str) -> int:
     return len(re.findall(r"(?<!\S)" + re.escape(phrase) + r"(?!\S)", text))
 
 
-def term_counts(reference: str, hypothesis: str, terms: list[str]) -> dict:
-    """Glossary scores for one clip.
+def _occurrences(words: list[str], phrase: list[str]) -> list[int]:
+    """Start positions of a phrase in a word list ('legon legon' -> [0, 1])."""
+    n = len(phrase)
+    return [i for i in range(len(words) - n + 1) if words[i:i + n] == phrase]
 
-    hits/total: of the glossary terms SPOKEN in the reference, how many the
-                transcript got right (a term said 3 times, transcribed twice,
-                counts 2 of 3).
-    false:      glossary terms in the transcript that were NOT spoken: each
-                appearance beyond the reference's count, for every glossary
-                term, including ones never said in the clip. This catches the
-                vocabulary pushing a name in where it doesn't belong.
+
+def term_counts(reference: str, hypothesis: str, terms: list[str]) -> dict:
+    """Glossary scores for one clip, decided by POSITION, not by counting.
+
+    The transcript is aligned to the reference word by word (as for WER).
+    A glossary term in the transcript counts as right only if it lines up
+    with the same term at the same place in the reference. So "Kokrobitey"
+    dropped where it was said and inserted elsewhere scores one miss AND one
+    wrong insertion, instead of cancelling out.
+
+    hits/total: spoken glossary terms that came out right / spoken in total
+    false:      glossary terms in the transcript that don't line up with the
+                same term in the reference (including terms never said)
 
     Terms match as whole phrases after the same normalisation as WER. Use a
     glossary frozen BEFORE reading the reference transcripts.
     """
-    ref, hyp = normalise(reference), normalise(hypothesis)
+    ref, hyp = normalise(reference).split(), normalise(hypothesis).split()
+    # hyp position -> ref position, only where the words are identical
+    to_ref = {}
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, ref, hyp, autojunk=False).get_opcodes():
+        if op == "equal":
+            for k in range(i2 - i1):
+                to_ref[j1 + k] = i1 + k
     hits = total = false = 0
     for term in dict.fromkeys(t for t in terms if t.strip()):
-        nt = normalise(term)
-        if not nt:
+        phrase = normalise(term).split()
+        if not phrase:
             continue
-        n_ref, n_hyp = _count_phrase(ref, nt), _count_phrase(hyp, nt)
-        total += n_ref
-        hits += min(n_ref, n_hyp)
-        false += max(0, n_hyp - n_ref)
+        ref_starts = set(_occurrences(ref, phrase))
+        total += len(ref_starts)
+        for j in _occurrences(hyp, phrase):
+            mapped = [to_ref.get(j + k) for k in range(len(phrase))]
+            aligned = (mapped[0] in ref_starts and
+                       all(m is not None and m == mapped[0] + k for k, m in enumerate(mapped)))
+            if aligned:
+                hits += 1
+            else:
+                false += 1
     return {"term_hits": hits, "term_total": total, "term_false": false}
 
 

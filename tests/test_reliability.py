@@ -404,3 +404,19 @@ def test_results_log_never_mixes_column_layouts(tmp_path):
     assert written.name == "results.v3.csv"
     assert written.read_text().splitlines()[0].split(",") == LOG_HEADER
     assert append_log([row], log, "m") == written  # later runs append to the same file
+
+
+def test_dropped_and_reinserted_term_does_not_cancel_out():
+    from whisperplus.evaluate import term_counts
+    ref = "We drove to Kokrobitey this morning. Later we had lunch at the beach."
+    hyp = "We drove to Kakrobiti this morning. Later we had lunch at Kokrobitey beach."
+    # counting would say: 1 spoken, 1 written -> 1/1 right, 0 added. Wrong.
+    assert term_counts(ref, hyp, ["Kokrobitey"]) == {"term_hits": 0, "term_total": 1, "term_false": 1}
+
+
+def test_multi_word_term_must_line_up_whole():
+    from whisperplus.evaluate import term_counts
+    g = ["Balme Library"]
+    assert term_counts("meet at the Balme Library", "meet at the Balme Library.", g)["term_hits"] == 1
+    c = term_counts("meet at the Balme Library", "meet at the Balme library today Balme Library", g)
+    assert (c["term_hits"], c["term_false"]) == (1, 1)
