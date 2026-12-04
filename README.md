@@ -64,7 +64,7 @@ The default model runs on CPU, so the GPU is optional. On Kaggle, use *File → 
 | --- | --- | --- |
 | `parakeet-onnx` (default) | **Tested** | Parakeet TDT 0.6B v2 (English), int8 ONNX. Light install, CPU, vocabulary boosting |
 | `parakeet-v3-onnx` | Tested (install) | 25 European languages |
-| `whisper-large-v3-onnx` | **Tested** | Whisper large-v3 on CPU, run inside this pipeline (not stock Whisper). Slow |
+| `whisper-large-v3-onnx` | **Tested** | Whisper large-v3 on CPU, run inside this pipeline (not stock Whisper). Slow. Gives no word timings: use it to compare text, not timing |
 | `whisper-turbo-onnx` | Untested | Faster Whisper on CPU |
 | `parakeet`, `parakeet-v3` | Experimental | Same models via NeMo, for GPU. Heavy install |
 | `qwen3-asr`, `qwen3-asr-0.6b` | Experimental | Needs a GPU; uses your vocabulary as context |
@@ -102,7 +102,7 @@ whisperplus review outputs/lecture.json --audio lecture.mp3 --glossary course.tx
 
 This opens a page in your browser, served from your own computer (`127.0.0.1` only). Nothing is uploaded.
 
-- **Listen:** click any word to hear it with 1.5 seconds either side. Shift-click selects a phrase. Space plays and pauses, and the yellow highlight follows the audio word by word.
+- **Listen:** click any word to hear it with 1.5 seconds either side. To select a phrase, Shift-click its last word; on a touch screen, tap "Select more words" and then the last word. Space plays and pauses, and the yellow highlight follows the audio word by word.
 - **Correct:** type the fix and press Enter. The original stays visible, struck through next to your correction, and every change is listed beside the transcript with an undo.
 - **Glossary:** a correction goes into the glossary file only when you tick "Add to course glossary" for it.
 - **Export:** "Export corrected transcript" writes `lecture.reviewed.json/.txt/.srt/.vtt`. Your original `lecture.json` is never changed.

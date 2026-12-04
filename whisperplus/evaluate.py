@@ -48,8 +48,14 @@ def normalise(text: str) -> str:
     text = SKIP_RE.sub(" ", text)               # [not transcribed: ...] markers
     text = TIMESTAMP_RE.sub("", text)   # strip our own [00:01:23] stamps
     text = SPEAKER_RE.sub("", text)     # and "Speaker 1:" labels
-    text = text.lower().replace("’", "'")
+    text = text.lower().replace("’", "'").replace("−", "-")  # unicode minus
     text = re.sub(r"(\d),(\d)", r"\1\2", text)          # 1,000 -> 1000
+    # Symbols that change a number's meaning become words BEFORE punctuation is
+    # stripped, so "-5" can't score as "5", "20%" as "20", or "1.5" as "15":
+    text = re.sub(r"(?<![\w.])-(?=\d)", " minus ", text)  # -5 -> minus 5 (not 3-4)
+    text = re.sub(r"(\d)\s*%", r"\1 percent", text)        # 20% -> 20 percent
+    text = re.sub(r"(\d+)\.(\d+)",                         # 1.25 -> 1 point 2 5
+                  lambda m: f"{m.group(1)} point {' '.join(m.group(2))}", text)
     text = re.sub(r"\b\d{1,3}\b", lambda m: _num_to_words(int(m.group())), text)
     text = re.sub(r"[^\w\s']", " ", text)               # drop punctuation
     text = re.sub(r"\s+", " ", text)

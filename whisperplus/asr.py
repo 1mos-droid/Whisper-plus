@@ -154,6 +154,8 @@ class OnnxWhisperBackend:
 
     Mainly here so you can measure the Whisper baseline without a GPU or
     Hugging Face. large-v3 is ~1 GB to download and slow on CPU.
+    Its decoder gives NO word timestamps: each chunk comes back as one
+    segment marked approx. Use it for text scoring, not timing.
     """
 
     def __init__(self, model_id: str, device: str = "auto", **_):
@@ -286,10 +288,16 @@ def tokens_to_words(tokens: list[str], starts: list[float], durations: list[floa
     confidence: the LOWEST token probability in the word, so one doubtful
     piece ("Kak-ro-b-IT-i", p=0.35) marks the whole word as doubtful.
     """
+    if len(starts) != len(tokens):
+        # No (or incomplete) timestamps, e.g. sherpa-onnx Whisper, whose decoder
+        # doesn't support token timestamps. Inventing times would put words
+        # seconds away from where they were said, so return NO timed words:
+        # the chunk then becomes one segment marked approx=True.
+        return []
     have_probs = bool(log_probs) and len(log_probs) == len(tokens)
     words: list[Word] = []
     for i, tok in enumerate(tokens):
-        start = starts[i] if i < len(starts) else (words[-1].end if words else 0.0)
+        start = starts[i]
         dur = durations[i] if i < len(durations) else 0.08
         end = start + max(dur, 0.02)
         p = math.exp(min(log_probs[i], 0.0)) if have_probs else None

@@ -19,6 +19,9 @@ Transcription text is unchanged from v0.2.1, which stays the baseline for the pi
 - **Term scoring is by position.** The transcript is aligned to the reference word by word, and a term only counts as right where it lines up with the same term. A name dropped in one place and inserted in another now scores one miss and one wrong insertion, instead of cancelling out.
 
 ### Fixed
+- **Whisper ONNX no longer invents word timings.** Its decoder gives no token timestamps, and the old code filled them in from neighbouring words: in the pilot test, "money" was stamped at 1.54 s instead of 6.90 s and marked exact. Now a chunk without real timestamps becomes one segment marked approximate.
+- **The scorer keeps signs, percentages and decimals.** "-5" and "5", "20%" and "20", and "1.5" and "15" used to score as identical, and a correct "1.5" for "one point five" scored as wrong. They are now read as "minus five", "twenty percent" and "one point five".
+- **Phrase selection works on touch screens.** A "Select more words" button makes the next tapped word the end of the phrase (Shift-click still works). On phones, the selection now stays visible above the edit panel.
 - **Repeated terms are counted correctly.** "Legon Legon" now counts as two occurrences; before, a term spoken several times in a row was undercounted.
 - **Results logs never mix column layouts.** A run with new columns starts `results.v3.csv` and so on, instead of appending to an older file.
 

@@ -510,3 +510,27 @@ def test_skip_check_settings_are_validated():
     assert Config(skip_check_threshold=0.6).validate()          # must be below the VAD threshold
     assert not Config(skip_check_threshold=0).validate()        # 0 = off
     assert not Config().validate()
+
+
+def test_missing_token_timestamps_give_no_invented_times():
+    # sherpa-onnx Whisper: tokens but no timestamps. Before, times were made up
+    # (a word stamped at 1.54 s that was said at 6.90 s) and marked exact.
+    from whisperplus.asr import tokens_to_words
+    assert tokens_to_words([" the", " money", " was"], [], []) == []
+    assert tokens_to_words([" the", " money"], [0.5], []) == []   # incomplete: same
+    r = ChunkResult("the money was counted", tokens_to_words([" the", " money", " was", " counted"], [], []))
+    words, coarse = stitch([Chunk(5.0, 9.0)], [r])
+    assert words == [] and coarse[0].approx and (coarse[0].start, coarse[0].end) == (5.0, 9.0)
+
+
+def test_scorer_keeps_signs_percentages_and_decimals():
+    from whisperplus.evaluate import normalise
+    assert score("a change of minus five", "a change of -5")["wer"] == 0.0
+    assert score("a change of minus five", "a change of 5")["wer"] > 0      # sign lost = error
+    assert score("about twenty percent", "about 20%")["wer"] == 0.0
+    assert score("about twenty percent", "about 20")["wer"] > 0
+    assert score("one point five is not fifteen", "1.5 is not 15")["wer"] == 0.0
+    assert score("one point five", "15")["wer"] > 0
+    assert normalise("pages 3-4") == "pages three four"                  # a range is not minus
+    assert normalise("1.25 volts") == "one point two five volts"
+    assert normalise("It's 5.") == "it's five"                           # sentence full stop

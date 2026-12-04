@@ -54,7 +54,10 @@
   .sheet { background: var(--sheet); border: 1px solid var(--rule); border-radius: 4px; padding: 36px 44px; }
   @media (max-width: 600px) { .sheet { padding: 22px 18px; } .bar, .player { padding-left: 14px; padding-right: 14px; } }
   .seg { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 4px 16px; margin: 0 0 18px; }
-  @media (max-width: 600px) { .seg { grid-template-columns: 44px minmax(0, 1fr); gap: 2px 10px; } .text { font-size: 18px; } }
+  @media (max-width: 600px) {
+    .seg { grid-template-columns: 44px minmax(0, 1fr); gap: 2px 10px; } .text { font-size: 18px; }
+    .edit { padding: 12px 14px 14px; } .edit .hint { display: none; } .edit .row { gap: 8px; }
+  }
   .seg .when {
     font-family: var(--sans); font-size: 13px; color: var(--ink-soft); text-align: right;
     padding-top: 4px; font-variant-numeric: tabular-nums; background: none; border: 0; cursor: pointer;
@@ -154,12 +157,13 @@
     <input type="text" id="fix" aria-label="Correction" autocomplete="off" spellcheck="true">
     <label id="glosslabel"><input type="checkbox" id="gloss"> Add to course glossary</label>
     <button class="btn" id="save" type="button">Save correction</button>
+    <button class="btn quiet" id="more" type="button" aria-pressed="false">Select more words</button>
     <button class="btn quiet" id="nothing" type="button" hidden>Nothing said here</button>
     <button class="btn quiet" id="replay" type="button">Play again</button>
     <button class="btn quiet" id="revert" type="button">Undo correction</button>
     <button class="btn quiet" id="close" type="button">Close</button>
   </div>
-  <div class="hint">Enter saves. Esc closes. Leave the box empty to delete the words.</div>
+  <div class="hint" id="hint">Enter saves. Esc closes. Leave the box empty to delete the words. To select a phrase, Shift-click its last word, or use Select more words.</div>
 </section>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
@@ -179,7 +183,9 @@
 
   const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(s % 60).padStart(2, "0");
     return h ? `${h}:${String(m).padStart(2, "0")}:${x}` : `${m}:${x}`; };
-  const toast = (msg) => { const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("show"), 3200); };
+  const toast = (msg) => { const t = $("toast"), ed = $("edit"); t.textContent = msg;
+    t.style.bottom = ed.classList.contains("open") ? `${ed.offsetHeight + 12}px` : "24px";  // never cover the editor
+    t.classList.add("show"); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("show"), 3200); };
   const api = async (path, body) => {
     const r = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const data = await r.json().catch(() => ({}));
@@ -312,7 +318,17 @@
   }
 
   // ------------------------------------------------------------- selecting
+  // Phrase selection without a Shift key (phones, tablets): "Select more
+  // words" makes the NEXT tapped word the end of the phrase.
+  let extendMode = false;
+  function setExtendMode(on) {
+    extendMode = on;
+    $("more").textContent = on ? "Tap the last word" : "Select more words";
+    $("more").setAttribute("aria-pressed", String(on));
+  }
+
   function clickWord(i, extend) {
+    if (extendMode) { extend = true; setExtendMode(false); }
     if (extend && anchor !== null) {
       const a = Math.min(anchor, i), b = Math.max(anchor, i);
       if (S.corrections.some((c) => c.target.kind === "words" && !(c.target.end < a || b < c.target.start))) {
@@ -330,7 +346,21 @@
     sel = target;
     paintSelection();
     openEditor();
+    keepVisible();
     playRange(start, end);
+  }
+
+  // Keep the selection visible ABOVE the edit panel (on phones the panel
+  // covers the lower half of the screen).
+  function keepVisible() {
+    const n = sheet.querySelector(".sel");
+    if (!n) return;
+    const r = n.getBoundingClientRect();
+    const top = document.querySelector(".bar").offsetHeight + 8;
+    const bottom = window.innerHeight - $("edit").offsetHeight - 12;
+    if (r.top < top || r.bottom > bottom) {
+      window.scrollBy({ top: r.top - top - Math.max(0, (bottom - top - r.height) / 3), behavior: "instant" });
+    }
   }
 
   function paintSelection() {
@@ -352,6 +382,8 @@
     else if (sel.kind === "gap") { original = ""; value = ""; }
     else { original = S.segments[sel.index].text; value = original; }
     const isGap = (c ? c.target.kind : sel.kind) === "gap";
+    $("more").hidden = !!c || sel.kind !== "words";
+    setExtendMode(false);
     $("origline").hidden = isGap;
     $("gapline").hidden = !isGap;
     $("nothing").hidden = !isGap;
@@ -364,7 +396,7 @@
     $("fix").select();
   }
 
-  function closeEditor() { $("edit").classList.remove("open"); sel = null; paintSelection(); }
+  function closeEditor() { $("edit").classList.remove("open"); sel = null; setExtendMode(false); paintSelection(); }
 
   async function save(nothingSaid) {
     const c = currentCorrection();
@@ -434,6 +466,10 @@
   // ------------------------------------------------------------ controls
   $("save").onclick = () => save(false);
   $("nothing").onclick = () => save(true);
+  $("more").onclick = () => {
+    setExtendMode(!extendMode);
+    if (extendMode) toast("Tap the last word of the phrase.");
+  };
   $("revert").onclick = revert;
   $("close").onclick = closeEditor;
   $("replay").onclick = () => { const c = currentCorrection(); const t = c ? c.target : sel; if (!t) return; const [a, b] = spanTimes(t); playRange(a, b); };
