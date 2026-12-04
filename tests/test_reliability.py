@@ -544,3 +544,16 @@ def test_scorer_keeps_signs_percentages_and_decimals():
     assert normalise("pages 3-4") == "pages three four"                  # a range is not minus
     assert normalise("1.25 volts") == "one point two five volts"
     assert normalise("It's 5.") == "it's five"                           # sentence full stop
+
+
+def test_empty_model_responses_are_logged_apart_from_skipped_audio():
+    from whisperplus.pipeline import find_empty_chunks
+    chunks = [Chunk(10.0, 15.0), Chunk(191.26, 195.78), Chunk(200.0, 205.0)]
+    results = [ChunkResult("hello"), ChunkResult(""), ChunkResult("   ")]
+    assert find_empty_chunks(chunks, results) == [
+        {"start": 191.26, "end": 195.78, "seconds": 4.52},
+        {"start": 200.0, "end": 205.0, "seconds": 5.0}]
+    t = Transcript("x", "m", 1, [], [], empty_chunks=[{"start": 1.0, "end": 2.0, "seconds": 1.0}])
+    from whisperplus.outputs import to_json, to_txt
+    assert json.loads(to_json(t))["empty_chunks"][0]["seconds"] == 1.0
+    assert "no text returned" not in to_txt(t)   # logged only: no text-file or UI warning

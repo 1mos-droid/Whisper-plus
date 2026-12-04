@@ -116,6 +116,13 @@ class Config:
         return out
 
 
+def find_empty_chunks(chunks, results) -> list[dict]:
+    """Chunks sent to the model that came back with no text ("audio processed,
+    no text returned"). Doesn't claim they held speech."""
+    return [{"start": round(c.start, 3), "end": round(c.end, 3), "seconds": round(c.end - c.start, 2)}
+            for c, r in zip(chunks, results) if not (r.text or "").strip()]
+
+
 class Transcriber:
     """Loads the models once, then transcribes as many files as you like."""
 
@@ -211,6 +218,12 @@ class Transcriber:
                 prompt=", ".join(cfg.vocab) if cfg.vocab else None)
             t["asr"] = clock() - s
             log(f"[4/8] ASR ({cfg.model}) took {t['asr']:.1f}s")
+            # Log chunks the model processed but returned no text for. Kept
+            # apart from `skipped` (audio never sent): different failure.
+            empty_chunks = find_empty_chunks(chunks, results)
+            if empty_chunks:
+                log(f"[i] audio processed, no text returned: {len(empty_chunks)} chunk(s) "
+                    f"({sum(e['seconds'] for e in empty_chunks):.1f} s), logged in 'empty_chunks'")
             words, coarse = stitch(chunks, results)            # 5 (raises on a bad backend)
         except BaseException:
             pool.shutdown(wait=True, cancel_futures=True)
@@ -265,4 +278,5 @@ class Transcriber:
                                   for w in warnings) else "ok"
         return Transcript(source=str(path), model=cfg.model, duration=round(duration, 3),
                           segments=segments, words=words, timings=t,
-                          status=status, warnings=warnings, skipped=skipped)
+                          status=status, warnings=warnings, skipped=skipped,
+                          empty_chunks=empty_chunks)

@@ -6,6 +6,7 @@ Needs ffmpeg with the 'flite' filter for the synthetic voices.
 """
 import os
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -51,3 +52,35 @@ def test_parakeet_onnx_end_to_end(tmp_path):
     speakers = [s.speaker for s in t.segments]
     assert len(set(speakers)) == 2
     assert speakers[0] != speakers[1]
+
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def test_empty_chunk_pair_reproduces():
+    """A known failure mode, kept as a reproducible pair (see fixtures/README.md).
+
+    On the reference machine Parakeet returns no text for the bare 4.5 s chunk
+    (bit-exact cut from the pilot run), but transcribes the clause with 1 s of
+    lead-in. The bare result is on a knife edge: shifting the start by 2-8 ms
+    flips it between empty, a fragment and the full clause, so a different CPU
+    or onnxruntime build may not reproduce the empty result exactly. Only the
+    stable half is asserted; the bare result is reported, not required.
+    """
+    import warnings
+
+    import soundfile as sf
+    from whisperplus.asr import load_backend
+    from whisperplus.types import Chunk
+
+    # Decode each clip ON ITS OWN: batched audio is padded to the longest clip
+    # in the batch, and that alone flipped the bare result to the full clause.
+    be = load_backend("parakeet-onnx", batch_size=1)
+    bare, _ = sf.read(FIXTURES / "empty_chunk_bare.flac", dtype="float32")
+    lead, _ = sf.read(FIXTURES / "empty_chunk_leadin.flac", dtype="float32")
+    r_bare = be.transcribe([Chunk(0, len(bare) / 16000, bare)])[0]
+    r_lead = be.transcribe([Chunk(0, len(lead) / 16000, lead)])[0]
+    assert "calculation down clearly" in r_lead.text, r_lead.text
+    if r_bare.text.strip():
+        warnings.warn(f"bare empty-chunk fixture returned text on this machine: {r_bare.text!r} "
+                      "(the reference machine returns nothing; see tests/fixtures/README.md)")

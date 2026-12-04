@@ -82,7 +82,8 @@ def load_transcript(path: str | Path) -> Transcript:
     return Transcript(source=d.get("source", str(path)), model=d.get("model", ""),
                       duration=d.get("duration", 0.0), segments=segments, words=words,
                       timings=d.get("timings", {}), status=d.get("status", "ok"),
-                      warnings=d.get("warnings", []), skipped=d.get("skipped", []))
+                      warnings=d.get("warnings", []), skipped=d.get("skipped", []),
+                      empty_chunks=d.get("empty_chunks", []))
 
 
 class ReviewSession:
@@ -288,7 +289,8 @@ class ReviewSession:
         return Transcript(source=t.source, model=t.model, duration=t.duration,
                           segments=segments, words=words, timings=t.timings,
                           status=status, warnings=t.warnings,
-                          skipped=[g for i, g in enumerate(t.skipped) if i not in listened])
+                          skipped=[g for i, g in enumerate(t.skipped) if i not in listened],
+                          empty_chunks=t.empty_chunks)
 
     def gap_summary(self) -> dict:
         """Skipped stretches by how review resolved them.

@@ -87,6 +87,10 @@ class Transcript:
     # detector heard possible speech: [{"start", "end", "seconds"}]. Words
     # spoken there are missing from the transcript; listen to check.
     skipped: list[dict] = field(default_factory=list)
+    # Audio processed, no text returned: chunks that WERE sent to the model
+    # but came back empty, [{"start", "end", "seconds"}]. Logged only; this
+    # doesn't claim the chunk held speech (it may be noise the VAD let in).
+    empty_chunks: list[dict] = field(default_factory=list)
 
     @property
     def text(self) -> str:
