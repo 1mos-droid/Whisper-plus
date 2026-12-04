@@ -1,0 +1,73 @@
+# Changelog
+
+All notable changes to whisper-plus. Versions follow [semantic versioning](https://semver.org/); before 1.0, minor versions may change behaviour.
+
+## [0.2.1] - 2026-12-04
+
+A correctness pass from the review of v0.2.0, plus a name-accuracy score. **Use this version for benchmarking**: earlier versions could score the wrong transcript.
+
+### Fixed
+- **No more lost words with partial timestamps.** Each chunk is rebuilt from the model's full text. A word with no timestamp is kept with an estimated time and marked `approx` ("Never share your password" no longer loses "Never").
+- **Cleanup can't change numbers.** A token with a digit must come back unchanged apart from surrounding punctuation ("1.5" → "15", "-5" → "5", "20%" → "2%" are rejected). Hyphen and apostrophe changes are rejected too.
+- **Vocabulary swaps in cleanup are separate and limited.** Only a word that already resembles a term may become it ("kakrobiti" → "Kokrobitey", never "the" → "CHEMSA"). Swaps are listed in `vocab_swaps` in the JSON.
+- **Scoring pairs clips explicitly.** Transcripts are scored from their JSON and matched to references by clip ID, or by a manifest CSV (`clip_id,audio,reference`). Two possible matches (`lecture_wav`, `lecture_mp3`) is now an error instead of a silent pick.
+- **"[no speech detected]" no longer counts as three hallucinated words.**
+- **Broken model caches are detected.** Each model's required files are checked, with sizes recorded at download time. An encoder-only folder or a marker with no files no longer counts as ready.
+
+### Added
+- **Term accuracy** (`--terms` on `eval` and `benchmark`; defaults to the `--vocab` file). It shows how many glossary terms spoken in each clip came out right, shown next to WER and saved to `results.csv`.
+- A `correction_minutes` column in `results.csv`, to fill in by hand after reviewing each transcript.
+- `benchmark --manifest` and `eval --manifest` for explicit clip pairing.
+
+### Changed
+- Whisper ONNX results are labelled "inside this pipeline". They use this tool's silence removal and chunking, so they aren't stock Whisper.
+- Results logs written by older versions are left untouched; a new `.v2.csv` file is started beside them.
+
+### Measured (7 synthetic clips, 2 CPU cores)
+
+| Setup | WER | Terms right |
+| --- | --- | --- |
+| `parakeet-onnx` | 10.2% | 0 / 13 |
+| `parakeet-onnx` + vocabulary | 8.0% | 5 / 13 |
+| `whisper-large-v3-onnx` (inside this pipeline) | 8.7% | 1 / 13 |
+
+The voices are synthetic and the vocabulary wasn't frozen beforehand, so these numbers don't show anything about real Ghanaian audio.
+
+## [0.2.0] - 2026-12-03
+
+A reliability release from the first review (of v0.1.0), plus vocabulary boosting and a runnable Whisper baseline.
+
+### Fixed
+- Stitching never drops a whole chunk. A backend returning the wrong number of results is an error.
+- Two recordings with the same name (`talk.wav`, `talk.mp3`) get separate outputs. Each file is processed in a private temp folder, writes are atomic, and existing outputs need `--overwrite`.
+- Cleanup may only change punctuation, capitals and vocabulary terms (an inserted "not" is rejected). The model's raw text is kept.
+- The benchmark counts a missing transcript as 100% wrong, handles silence-only references, and writes each run to a fresh folder.
+- One corrupt file no longer stops a batch. A summary is printed, and the exit code is non-zero if anything failed.
+- Inputs, formats and settings are checked before any model loads. A zero chunk length no longer loops forever.
+- Silent files skip the model (status `no_speech`). A failed diarization or cleanup keeps the transcript (status `partial`).
+- Words far from any speaker turn are labelled "Unknown" instead of guessed, and speaker lookup is indexed for long files.
+- Subtitles: untimed text is split evenly, cues wrap to two lines, WebVTT is escaped, and times always move forward.
+- Model downloads are locked, retried, size-checked and atomic.
+- Qwen3-ASR uses float16 on GPUs without bfloat16 support, such as Colab's T4.
+
+### Added
+- **Vocabulary boosting** for `parakeet-onnx` (`--vocab`, `--vocab-boost`). Each chunk is decoded twice and only the vocabulary fixes are merged in, because boosting alone dropped and repeated words in tests.
+- Exact vocabulary spelling and capitals restored after decoding ("Chemsa" → "CHEMSA").
+- A `whisper-large-v3-onnx` baseline that runs on CPU.
+- Diarization runs in parallel with recognition.
+- A `whisperplus doctor` command.
+- The notebook builds checked argument lists, writes to a new folder per run, and prompts for tokens without showing them.
+
+## [0.1.0] - 2026-12-03
+
+First release.
+
+- The pipeline: ffmpeg normalisation → Silero VAD → chunking at pauses → speech recognition → segments → diarization → optional LLM cleanup → `.txt`, `.srt`, `.vtt`, `.json`.
+- Backends: `parakeet-onnx` (default, CPU, tested), plus NeMo Parakeet, Qwen3-ASR and faster-whisper (experimental, for GPU).
+- Token-free ONNX diarization (pyannote segmentation + TitaNet), with pyannote.audio as an option.
+- `whisperplus transcribe`, `eval` and `benchmark` commands.
+- A one-click Colab notebook.
+
+[0.2.1]: https://github.com/1mos-droid/Whisper-plus/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/1mos-droid/Whisper-plus/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/1mos-droid/Whisper-plus/releases/tag/v0.1.0
