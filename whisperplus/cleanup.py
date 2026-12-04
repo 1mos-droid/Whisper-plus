@@ -177,9 +177,13 @@ def clean_segments(segments: list[Segment], llm, vocab: list[str],
             if seg.raw_text is None:
                 seg.raw_text = seg.text
             tokens = new.split()
+            swapped = {i for i, (x, y) in enumerate(zip(seg.text.split(), tokens))
+                       if (x, y) in set(swaps)}
             if seg.words and len(seg.words) == len(tokens):
-                for w, t in zip(seg.words, tokens):
+                for i, (w, t) in enumerate(zip(seg.words, tokens)):
                     w.text = t
+                    if i in swapped:  # a glossary term replaced the word
+                        w.confidence = w.confidence_source = None
             seg.text = new
             seg.vocab_swaps.extend(f"{a} -> {b}" for a, b in swaps)
             changed += 1

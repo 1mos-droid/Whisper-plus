@@ -24,6 +24,7 @@ Model names you can pass on the command line:
 from __future__ import annotations
 
 import difflib
+import math
 import os
 import re
 import tempfile
@@ -129,7 +130,9 @@ class OnnxParakeetBackend:
             for s in streams:
                 r = s.result
                 durs = list(getattr(r, "durations", None) or [])
-                words = tokens_to_words(list(r.tokens), list(r.timestamps), durs)
+                probs = list(getattr(r, "ys_log_probs", None) or [])
+                words = tokens_to_words(list(r.tokens), list(r.timestamps), durs,
+                                        probs, "parakeet-onnx:min_token_prob")
                 out.append(ChunkResult(text=r.text.strip(), words=words))
         return out
 
@@ -178,7 +181,9 @@ class OnnxWhisperBackend:
             s.accept_waveform(SAMPLE_RATE, c.audio)
             self.rec.decode_stream(s)
             r = s.result
-            words = tokens_to_words(list(r.tokens), list(r.timestamps or []), [])
+            probs = list(getattr(r, "ys_log_probs", None) or [])
+            words = tokens_to_words(list(r.tokens), list(r.timestamps or []), [],
+                                    probs, "whisper-onnx:min_token_prob")
             out.append(ChunkResult(text=r.text.strip(), words=words))
         return out
 
@@ -207,12 +212,15 @@ def merge_hotword_result(plain: ChunkResult, hot: ChunkResult, vocab: list[str])
     for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
         gained = {t for t in b[j1:j2] if t in terms} - set(a[i1:i2])
         if op == "replace" and gained and abs((j2 - j1) - (i2 - i1)) <= 1:
-            merged += hot.words[j1:j2]  # same shape: take the span as a whole
+            # same shape: take the span as a whole. These words come from the
+            # glossary-boosted decode, so they carry no confidence score.
+            merged += [Word(w.start, w.end, w.text) for w in hot.words[j1:j2]]
             taken += 1
         elif op == "replace" and gained:
             # Very different lengths: taking the span would drop or add words.
             # Swap only the plain word that looks most like each gained term.
-            span = [Word(w.start, w.end, w.text) for w in plain.words[i1:i2]]
+            span = [Word(w.start, w.end, w.text, confidence=w.confidence,
+                         confidence_source=w.confidence_source) for w in plain.words[i1:i2]]
             for term in gained:
                 best, score = None, 0.5
                 for w in span:
@@ -223,6 +231,7 @@ def merge_hotword_result(plain: ChunkResult, hot: ChunkResult, vocab: list[str])
                     src = next(h for h in hot.words[j1:j2] if _bare(h.text) == term)
                     tail = re.sub(r"^[\w'-]+", "", best.text)  # keep its punctuation
                     best.text = re.sub(r"[^\w'-]+$", "", src.text) + tail
+                    best.confidence = best.confidence_source = None  # a different word now
                     taken += 1
             merged += span
         else:
@@ -230,7 +239,8 @@ def merge_hotword_result(plain: ChunkResult, hot: ChunkResult, vocab: list[str])
     if not taken:
         return plain, 0
     from .segment import join_words
-    words = [Word(w.start, w.end, w.text) for w in merged]
+    words = [Word(w.start, w.end, w.text, confidence=w.confidence,
+                  confidence_source=w.confidence_source) for w in merged]
     return ChunkResult(text=join_words(words), words=words), taken
 
 
@@ -263,23 +273,37 @@ def write_hotwords(vocab: list[str], out: Path) -> Path:
     return out
 
 
-def tokens_to_words(tokens: list[str], starts: list[float], durations: list[float]) -> list[Word]:
+def tokens_to_words(tokens: list[str], starts: list[float], durations: list[float],
+                    log_probs: Optional[list[float]] = None,
+                    source: Optional[str] = None) -> list[Word]:
     """Glue sub-word tokens back into words.
 
     Parakeet's tokens look like [' G', 'ood', ' m', 'or', 'ning', ',']:
     a leading space marks the start of a new word; anything else (including
     punctuation) belongs to the word before it.
+
+    log_probs (one per token, when the decoder gives them) become the word's
+    confidence: the LOWEST token probability in the word, so one doubtful
+    piece ("Kak-ro-b-IT-i", p=0.35) marks the whole word as doubtful.
     """
+    have_probs = bool(log_probs) and len(log_probs) == len(tokens)
     words: list[Word] = []
     for i, tok in enumerate(tokens):
         start = starts[i] if i < len(starts) else (words[-1].end if words else 0.0)
         dur = durations[i] if i < len(durations) else 0.08
         end = start + max(dur, 0.02)
+        p = math.exp(min(log_probs[i], 0.0)) if have_probs else None
         if tok.startswith(" ") or not words:
-            words.append(Word(start=round(start, 3), end=round(end, 3), text=tok.strip()))
+            words.append(Word(start=round(start, 3), end=round(end, 3), text=tok.strip(),
+                              confidence=p, confidence_source=source if have_probs else None))
         else:
             words[-1].text += tok
             words[-1].end = round(max(words[-1].end, end), 3)
+            if have_probs and words[-1].confidence is not None:
+                words[-1].confidence = min(words[-1].confidence, p)
+    for w in words:
+        if w.confidence is not None:
+            w.confidence = round(w.confidence, 4)
     return [w for w in words if w.text]
 
 
@@ -387,7 +411,11 @@ class WhisperBackend:
             for s in segments:
                 texts.append(s.text.strip())
                 for w in s.words or []:
-                    words.append(Word(start=float(w.start), end=float(w.end), text=w.word.strip()))
+                    prob = getattr(w, "probability", None)
+                    words.append(Word(start=float(w.start), end=float(w.end), text=w.word.strip(),
+                                      confidence=None if prob is None else round(float(prob), 4),
+                                      confidence_source=None if prob is None
+                                      else "faster-whisper:word_probability"))
             out.append(ChunkResult(text=" ".join(texts).strip(), words=words))
         return out
 

@@ -17,8 +17,15 @@ class Word:
     text: str
     speaker: Optional[str] = None
     # approx=True: the model recognised this word but gave no timestamp for
-    # it, so its time was estimated from the neighbouring words.
+    # it, so its time was estimated from the neighbouring words. This says
+    # nothing about whether the word is right: see `confidence` for that.
     approx: bool = False
+    # How sure the model was, 0..1, and where that number came from (e.g.
+    # "parakeet-onnx:min_token_prob"). None when the backend gives no score,
+    # and for words put in by a glossary correction (their score would
+    # describe a different word).
+    confidence: Optional[float] = None
+    confidence_source: Optional[str] = None
 
 
 @dataclass

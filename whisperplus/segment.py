@@ -45,7 +45,8 @@ def stitch(chunks: list[Chunk], results: list[ChunkResult],
                 continue
             start = min(max(c.start + w.start, c.start), c.end)
             end = min(max(c.start + w.end, start), c.end)
-            timed.append(Word(start=start, end=end, text=w.text.strip()))
+            timed.append(Word(start=start, end=end, text=w.text.strip(),
+                              confidence=w.confidence, confidence_source=w.confidence_source))
         timed.sort(key=lambda w: w.start)
         aligned, n_timed = align_words_to_text(text, timed, c.start, c.end)
         if aligned is not None and n_timed >= min_coverage * len(aligned):
@@ -66,20 +67,25 @@ def align_words_to_text(text: str, timed: list[Word], lo: float, hi: float):
     if len(tokens) <= 1 and len(text) > 1 and _NO_SPACE.search(text):
         # No spaces to split on: accept the timed words only if they spell the text.
         if timed and _bare("".join(w.text for w in timed)) == _bare(text):
-            return [Word(w.start, w.end, w.text) for w in timed], len(timed)
+            return [Word(w.start, w.end, w.text, confidence=w.confidence,
+                         confidence_source=w.confidence_source) for w in timed], len(timed)
         return None, 0
     a = [_bare(t) for t in tokens]
     b = [_bare(w.text) for w in timed]
     times: list = [None] * len(tokens)
+    source: list = [None] * len(tokens)  # the timed word each text word matched
     for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
         if op == "equal":
             for k in range(i2 - i1):
                 times[i1 + k] = (timed[j1 + k].start, timed[j1 + k].end)
+                source[i1 + k] = timed[j1 + k]
     out, k = [], 0
     while k < len(tokens):
         if times[k] is not None:
             s0, e0 = times[k]
-            out.append(Word(s0, e0, tokens[k]))
+            m = source[k]  # same word, so its confidence carries over
+            out.append(Word(s0, e0, tokens[k], confidence=m.confidence,
+                            confidence_source=m.confidence_source))
             k += 1
             continue
         # a run of words with no timestamp: share out the gap they sit in

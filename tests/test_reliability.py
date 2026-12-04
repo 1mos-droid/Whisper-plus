@@ -420,3 +420,64 @@ def test_multi_word_term_must_line_up_whole():
     assert term_counts("meet at the Balme Library", "meet at the Balme Library.", g)["term_hits"] == 1
     c = term_counts("meet at the Balme Library", "meet at the Balme library today Balme Library", g)
     assert (c["term_hits"], c["term_false"]) == (1, 1)
+
+
+# --- confidence -------------------------------------------------------------
+
+def test_word_confidence_is_lowest_token_probability():
+    import math
+    from whisperplus.asr import tokens_to_words
+    toks = [" K", "ak", "ro", "b", "it", "i", " every"]
+    lp = [math.log(p) for p in (0.775, 0.389, 0.97, 0.876, 0.347, 0.968, 1.0)]
+    w = tokens_to_words(toks, [0, .1, .2, .3, .4, .5, .6], [], lp, "parakeet-onnx:min_token_prob")
+    assert [x.text for x in w] == ["Kakrobiti", "every"]
+    assert w[0].confidence == 0.347 and w[1].confidence == 1.0
+    assert w[0].confidence_source == "parakeet-onnx:min_token_prob"
+
+
+def test_no_scores_means_null_not_a_guess():
+    from whisperplus.asr import tokens_to_words
+    w = tokens_to_words([" hi", " there"], [0, .5], [], [], "x")
+    assert all(x.confidence is None and x.confidence_source is None for x in w)
+    w = tokens_to_words([" hi", " there"], [0, .5], [], [-0.1], "x")  # wrong length: ignore
+    assert all(x.confidence is None for x in w)
+
+
+def test_confidence_survives_stitching_and_approx_words_stay_null():
+    r = ChunkResult("Never share your password.",
+                    [Word(1.0, 1.3, "share", confidence=0.9, confidence_source="s"),
+                     Word(1.3, 1.6, "your", confidence=0.8, confidence_source="s"),
+                     Word(1.6, 2.2, "password", confidence=0.4, confidence_source="s")])
+    words, _ = stitch([Chunk(0, 5)], [r])
+    assert words[0].approx and words[0].confidence is None   # untimed: no score, not "low"
+    assert [w.confidence for w in words[1:]] == [0.9, 0.8, 0.4]
+
+
+def test_glossary_corrections_do_not_inherit_scores():
+    from whisperplus.asr import merge_hotword_result
+    def cr(text, conf):
+        ws = [Word(float(i), i + .5, t, confidence=conf, confidence_source="s")
+              for i, t in enumerate(text.split())]
+        return ChunkResult(text, ws)
+    m, n = merge_hotword_result(cr("meets in Kakrobiti today", 0.3),
+                                cr("meets in Kokrobitey today", 0.99), ["Kokrobitey"])
+    by = {w.text: w for w in m.words}
+    assert n == 1 and by["Kokrobitey"].confidence is None
+    assert by["meets"].confidence == 0.3  # untouched words keep the plain score
+    # the best-match swap path also clears the score
+    m, _ = merge_hotword_result(cr("University of Canyon Comp chips in Kakrobiti today", 0.3),
+                                cr("University of Canada Kokrobitey today", 0.99), ["Kokrobitey"])
+    assert {w.text: w.confidence for w in m.words}["Kokrobitey"] is None
+
+
+def test_cleanup_keeps_score_for_punctuation_but_not_for_vocab_swaps():
+    class FakeLLM:
+        def chat(self, system, user):
+            return "[0] We met at Kokrobitey, today."
+    ws = [Word(i, i + .5, t, confidence=0.5, confidence_source="s")
+          for i, t in enumerate("we met at kakrobiti today".split())]
+    seg = Segment(0, 5, "we met at kakrobiti today", None, ws)
+    clean_segments([seg], FakeLLM(), ["Kokrobitey"])
+    assert seg.vocab_swaps == ["kakrobiti -> Kokrobitey,"]
+    assert ws[3].text == "Kokrobitey," and ws[3].confidence is None
+    assert ws[0].text == "We" and ws[0].confidence == 0.5
