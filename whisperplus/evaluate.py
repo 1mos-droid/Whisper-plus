@@ -168,8 +168,8 @@ def load_hypothesis_text(path: Path) -> str:
     path = Path(path)
     if path.suffix == ".json":
         data = json.loads(path.read_text(encoding="utf-8"))
-        if data.get("status") in ("no_speech", "no_text_returned"):
-            return ""
+        # Score the words actually in the file. A status never hides them:
+        # a reviewed transcript may keep an old status but contain words.
         if "text" in data:
             return data["text"]
         return " ".join(seg.get("text", "") for seg in data.get("segments", []))

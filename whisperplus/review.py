@@ -285,7 +285,9 @@ class ReviewSession:
             coarse.append(Segment(g["start"], g["end"], text, None, [], approx=True, raw_text=""))
         segments = build_segments(words, coarse) if words or coarse else []
         listened = {c["target"]["index"] for c in self.log["corrections"] if c["target"]["kind"] == "gap"}
-        status = "ok" if t.status == "no_speech" and segments else t.status
+        # The status describes the words: once review has added words to a
+        # recording that had none (no_speech / no_text_returned), it's "ok".
+        status = "ok" if t.status in ("no_speech", "no_text_returned") and segments else t.status
         return Transcript(source=t.source, model=t.model, duration=t.duration,
                           segments=segments, words=words, timings=t.timings,
                           status=status, warnings=t.warnings,

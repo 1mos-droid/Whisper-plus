@@ -292,3 +292,38 @@ def test_undoing_a_gap_decision_returns_it_to_not_yet_reviewed(tmp_path):
     assert (g["speech_confirmed"], g["no_speech"], g["not_yet_reviewed"]) == (1, 0, 1)
     assert g["total_gap_time_containing_confirmed_speech_s"] == 1.5  # the 6 s stretch is out
     assert [x["start"] for x in s.reviewed().skipped] == [3.8]       # back on the list to review
+
+
+def test_filled_gap_in_empty_recording_scores_same_from_json_and_txt(tmp_path):
+    # Raw output had no words (status no_text_returned) and one skipped gap.
+    # After review fills the gap, the reviewed JSON and TXT must score the same.
+    from whisperplus.evaluate import load_hypothesis_text, score
+    t = Transcript("rec.mp3", "parakeet-onnx", 20.0, [], [], status="no_text_returned",
+                   skipped=[{"start": 4.0, "end": 9.0, "seconds": 5.0}],
+                   empty_chunks=[{"start": 10.0, "end": 18.0, "seconds": 8.0}])
+    p = tmp_path / "rec.json"
+    p.write_text(to_json(t))
+    s = ReviewSession(p)
+    s.correct({"kind": "gap", "index": 0}, "write down that it was rounded")
+    s.export(["json", "txt"])
+    ref = "write down that it was rounded"
+    j = score(ref, load_hypothesis_text(tmp_path / "rec.reviewed.json"))
+    x = score(ref, load_hypothesis_text(tmp_path / "rec.reviewed.txt"))
+    assert j["wer"] == x["wer"] == 0.0
+    assert json.loads((tmp_path / "rec.reviewed.json").read_text())["status"] == "ok"
+    # the raw transcript is untouched and still scores as no text
+    assert json.loads(p.read_text())["status"] == "no_text_returned"
+    assert score(ref, load_hypothesis_text(p))["wer"] == 100.0
+
+
+def test_no_speech_recording_with_filled_gap_also_scores(tmp_path):
+    from whisperplus.evaluate import load_hypothesis_text, score
+    t = Transcript("q.mp3", "m", 10.0, [], [], status="no_speech",
+                   skipped=[{"start": 1.0, "end": 3.0, "seconds": 2.0}])
+    p = tmp_path / "q.json"
+    p.write_text(to_json(t))
+    s = ReviewSession(p)
+    s.correct({"kind": "gap", "index": 0}, "hello there")
+    s.export(["json", "txt"])
+    for f in ("q.reviewed.json", "q.reviewed.txt"):
+        assert score("hello there", load_hypothesis_text(tmp_path / f))["wer"] == 0.0
