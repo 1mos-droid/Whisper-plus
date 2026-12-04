@@ -274,3 +274,21 @@ def test_gap_summary_counts_and_labelled_duration(tmp_path):
     out = json.loads((tmp_path / "lecture.reviewed.json").read_text())
     assert out["review"]["skipped_audio"]["speech_confirmed"] == 2
     assert s.state()["gap_summary"]["not_yet_reviewed"] == 1
+
+
+def test_undoing_a_gap_decision_returns_it_to_not_yet_reviewed(tmp_path):
+    p = make_transcript(tmp_path)
+    d = json.loads(p.read_text())
+    d["skipped"] = [{"start": 3.8, "end": 9.8, "seconds": 6.0}, {"start": 12.0, "end": 13.5, "seconds": 1.5}]
+    p.write_text(json.dumps(d))
+    s = ReviewSession(p)
+    s.correct({"kind": "gap", "index": 1}, "kept")                  # stays confirmed throughout
+    cid = s.correct({"kind": "gap", "index": 0}, "words that were missed")["correction"]["id"]
+    g = s.gap_summary()
+    assert (g["speech_confirmed"], g["not_yet_reviewed"]) == (2, 0)
+    assert g["total_gap_time_containing_confirmed_speech_s"] == 7.5
+    assert s.revert(cid)
+    g = s.gap_summary()
+    assert (g["speech_confirmed"], g["no_speech"], g["not_yet_reviewed"]) == (1, 0, 1)
+    assert g["total_gap_time_containing_confirmed_speech_s"] == 1.5  # the 6 s stretch is out
+    assert [x["start"] for x in s.reviewed().skipped] == [3.8]       # back on the list to review
