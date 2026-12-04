@@ -83,6 +83,10 @@ class Transcript:
     # transcript is complete but an optional stage such as diarization failed)
     status: str = "ok"
     warnings: list[str] = field(default_factory=list)
+    # Stretches left out of the model's input in which a more lenient speech
+    # detector heard possible speech: [{"start", "end", "seconds"}]. Words
+    # spoken there are missing from the transcript; listen to check.
+    skipped: list[dict] = field(default_factory=list)
 
     @property
     def text(self) -> str:

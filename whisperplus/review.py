@@ -13,8 +13,10 @@ transcript, in <name>.review.json:
 The original transcript JSON is never modified. export() writes the corrected
 version to <name>.reviewed.json/.txt/.srt/.vtt, with every correction listed.
 
-Corrections target either a run of words (by index in the transcript's word
-list) or, for a stretch the model gave no word timings for, a whole segment.
+Corrections target a run of words (by index in the transcript's word list),
+a whole segment the model gave no word timings for, or a skipped stretch
+(audio left out of the model's input that may hold speech): typing words
+for a gap adds what the model never heard.
 Corrected words get times spread over the span they replace (approx=True) and
 no confidence score: they are your words, not the model's.
 """
@@ -80,7 +82,7 @@ def load_transcript(path: str | Path) -> Transcript:
     return Transcript(source=d.get("source", str(path)), model=d.get("model", ""),
                       duration=d.get("duration", 0.0), segments=segments, words=words,
                       timings=d.get("timings", {}), status=d.get("status", "ok"),
-                      warnings=d.get("warnings", []))
+                      warnings=d.get("warnings", []), skipped=d.get("skipped", []))
 
 
 class ReviewSession:
@@ -147,6 +149,8 @@ class ReviewSession:
         from .segment import join_words
         if target["kind"] == "words":
             return join_words(self.transcript.words[target["start"]:target["end"] + 1])
+        if target["kind"] == "gap":
+            return ""  # the model heard nothing here
         return self.transcript.segments[target["index"]].text
 
     def _validate(self, target: dict) -> dict:
@@ -163,13 +167,18 @@ class ReviewSession:
             if self.transcript.segments[i].words:
                 raise ValueError("this segment has word timings: correct its words instead")
             return {"kind": "segment", "index": i}
-        raise ValueError("target kind must be 'words' or 'segment'")
+        if kind == "gap":
+            i = int(target["index"])
+            if not (0 <= i < len(self.transcript.skipped)):
+                raise ValueError(f"skipped stretch {i} doesn't exist")
+            return {"kind": "gap", "index": i}
+        raise ValueError("target kind must be 'words', 'segment' or 'gap'")
 
     @staticmethod
     def _overlaps(a: dict, b: dict) -> bool:
         if a["kind"] != b["kind"]:
             return False
-        if a["kind"] == "segment":
+        if a["kind"] in ("segment", "gap"):
             return a["index"] == b["index"]
         return not (a["end"] < b["start"] or b["end"] < a["start"])
 
@@ -196,12 +205,19 @@ class ReviewSession:
                 "added_to_glossary": False,
             }
             kept.append(entry)
-            kept.sort(key=lambda c: (c["target"].get("start", -1), c["target"].get("index", -1)))
+            kept.sort(key=lambda c: self._when(c["target"]))
             self.log["corrections"] = kept
             if add_to_glossary:
                 entry["added_to_glossary"] = self._add_to_glossary(edited)
             self.save()
             return {"correction": entry, "replaced": replaced}
+
+    def _when(self, target: dict) -> float:
+        if target["kind"] == "words":
+            return self.transcript.words[target["start"]].start
+        if target["kind"] == "gap":
+            return self.transcript.skipped[target["index"]]["start"]
+        return self.transcript.segments[target["index"]].start
 
     def revert(self, correction_id: int) -> bool:
         with self._lock:
@@ -254,6 +270,8 @@ class ReviewSession:
             i = c["target"]["end"] + 1
         seg_fix = {c["target"]["index"]: c["edited"] for c in self.log["corrections"]
                    if c["target"]["kind"] == "segment"}
+        gap_fix = {c["target"]["index"]: c["edited"] for c in self.log["corrections"]
+                   if c["target"]["kind"] == "gap" and c["edited"]}
         coarse = []
         for idx, s in enumerate(t.segments):
             if not s.words:
@@ -261,10 +279,16 @@ class ReviewSession:
                 if text:
                     coarse.append(Segment(s.start, s.end, text, s.speaker, [], approx=True,
                                           raw_text=s.text if idx in seg_fix else s.raw_text))
+        for i, text in gap_fix.items():  # words the model never heard, typed in
+            g = t.skipped[i]
+            coarse.append(Segment(g["start"], g["end"], text, None, [], approx=True, raw_text=""))
         segments = build_segments(words, coarse) if words or coarse else []
+        listened = {c["target"]["index"] for c in self.log["corrections"] if c["target"]["kind"] == "gap"}
+        status = "ok" if t.status == "no_speech" and segments else t.status
         return Transcript(source=t.source, model=t.model, duration=t.duration,
                           segments=segments, words=words, timings=t.timings,
-                          status=t.status, warnings=t.warnings)
+                          status=status, warnings=t.warnings,
+                          skipped=[g for i, g in enumerate(t.skipped) if i not in listened])
 
     def export(self, formats=("json", "txt", "srt", "vtt")) -> list[Path]:
         """Write <name>.reviewed.* beside the transcript."""
@@ -301,6 +325,7 @@ class ReviewSession:
             "words": [{"start": w.start, "end": w.end, "text": w.text, "speaker": w.speaker,
                        "approx": w.approx} for w in t.words],
             "segments": segs,
+            "skipped": t.skipped,
             "corrections": self.log["corrections"],
             "timing": self.log["timing"],
         }

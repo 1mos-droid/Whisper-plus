@@ -52,3 +52,38 @@ def detect_speech(
         return_seconds=False,  # sample indices: exact, no rounding to 0.1 s
     )
     return [(s["start"] / SAMPLE_RATE, s["end"] / SAMPLE_RATE) for s in stamps]
+
+
+def subtract(regions: list[tuple[float, float]], kept: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """The parts of `regions` not covered by any `kept` interval."""
+    kept = sorted(kept)
+    out = []
+    for a, b in sorted(regions):
+        cur = a
+        for k0, k1 in kept:
+            if k1 <= cur or k0 >= b:
+                continue
+            if k0 > cur:
+                out.append((cur, k0))
+            cur = max(cur, k1)
+            if cur >= b:
+                break
+        if cur < b:
+            out.append((cur, b))
+    return out
+
+
+def find_skipped(audio: np.ndarray, kept: list[tuple[float, float]],
+                 threshold: float = 0.25, min_len: float = 1.0) -> list[dict]:
+    """Audio that was left out of the model's input but may contain speech.
+
+    The normal VAD pass decides what the model hears. This second pass is
+    deliberately lenient (lower threshold, shorter pauses) and only looks at
+    what was left out: any omitted stretch of at least `min_len` seconds in
+    which it hears possible speech is reported, so a reviewer can listen to
+    it. Plain silence is not reported. Nothing here changes the transcript.
+    """
+    lenient = detect_speech(audio, threshold=threshold, min_silence_ms=200,
+                            speech_pad_ms=100, max_speech_s=float("inf"))
+    gaps = [(a, b) for a, b in subtract(lenient, kept) if b - a >= min_len]
+    return [{"start": round(a, 3), "end": round(b, 3), "seconds": round(b - a, 2)} for a, b in gaps]

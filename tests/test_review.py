@@ -214,3 +214,39 @@ def test_unreported_time_counts_before_the_first_edit(server):
     assert s.log["corrections"][0]["active_seconds_at_save"] == 4.5
     code, _, _ = _req(base + "/favicon.ico")
     assert code == 204
+
+
+# --- skipped stretches ----------------------------------------------------------
+
+def _with_skipped(tmp_path):
+    p = make_transcript(tmp_path)
+    d = json.loads(p.read_text())
+    d["skipped"] = [{"start": 3.8, "end": 4.9, "seconds": 1.1}, {"start": 9.2, "end": 9.9, "seconds": 0.7}]
+    p.write_text(json.dumps(d))
+    return p
+
+
+def test_gap_can_be_filled_with_missed_words(tmp_path):
+    s = ReviewSession(_with_skipped(tmp_path))
+    assert s.state()["skipped"][0]["seconds"] == 1.1
+    s.correct({"kind": "gap", "index": 0}, "write down that it was rounded")
+    r = s.reviewed()
+    assert "write down that it was rounded" in r.text
+    filled = next(g for g in r.segments if "rounded" in g.text)
+    assert (filled.start, filled.end, filled.approx, filled.raw_text) == (3.8, 4.9, True, "")
+    assert [g["start"] for g in r.skipped] == [9.2]          # the other gap is still unchecked
+    assert r.text.index("Friday") < r.text.index("rounded")  # placed in time order
+
+
+def test_gap_marked_nothing_said_is_logged_and_cleared(tmp_path):
+    s = ReviewSession(_with_skipped(tmp_path))
+    c = s.correct({"kind": "gap", "index": 1}, "")["correction"]
+    assert c["original"] == "" and c["edited"] == ""
+    r = s.reviewed()
+    assert [g["start"] for g in r.skipped] == [3.8] and "rounded" not in r.text
+
+
+def test_bad_gap_index(tmp_path):
+    s = ReviewSession(_with_skipped(tmp_path))
+    with pytest.raises(ValueError, match="doesn't exist"):
+        s.correct({"kind": "gap", "index": 7}, "x")

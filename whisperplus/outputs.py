@@ -98,16 +98,30 @@ def _vtt_escape(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+def _skip_line(g: dict, timestamps: bool) -> str:
+    stamp = f"[{ts(g['start'], '.')[:8]}] " if timestamps else ""
+    return f"{stamp}[not transcribed: {g['seconds']:.1f} s that may contain speech]"
+
+
 def to_txt(t: Transcript, timestamps: bool = True) -> str:
-    if t.status == "no_speech":
+    """Readable transcript. Stretches the model never heard but that may hold
+    speech appear in place as [not transcribed: ...] so they can't go unseen."""
+    items = [(s.start, "seg", s) for s in t.segments] + [(g["start"], "skip", g) for g in t.skipped]
+    items.sort(key=lambda x: x[0])
+    if t.status == "no_speech" and not t.skipped:
         return "[no speech detected]\n"
     lines, last_speaker = [], object()
-    for seg in t.segments:
-        if seg.speaker != last_speaker and seg.speaker:
+    if t.status == "no_speech":
+        lines.append("[no speech detected]")
+    for _, kind, x in items:
+        if kind == "skip":
+            lines.append(_skip_line(x, timestamps))
+            continue
+        if x.speaker != last_speaker and x.speaker:
             lines.append("")
-        stamp = f"[{ts(seg.start, '.')[:8]}] " if timestamps else ""
-        lines.append(f"{stamp}{_label(seg)}{seg.text}")
-        last_speaker = seg.speaker
+        stamp = f"[{ts(x.start, '.')[:8]}] " if timestamps else ""
+        lines.append(f"{stamp}{_label(x)}{x.text}")
+        last_speaker = x.speaker
     return "\n".join(lines).strip() + "\n"
 
 

@@ -38,12 +38,14 @@ def _num_to_words(n: int) -> str:
     return str(n)  # leave big numbers (years, phone numbers) as digits
 
 
+SKIP_RE = re.compile(r"\[not transcribed: [^\]]*\]")
 TIMESTAMP_RE = re.compile(r"\[\d{2}:\d{2}:\d{2}\]\s*")
 SPEAKER_RE = re.compile(r"^\s*speaker \d+:\s*", re.IGNORECASE | re.MULTILINE)
 
 
 def normalise(text: str) -> str:
     text = text.replace(NO_SPEECH_LABEL, " ")  # our own label, not speech
+    text = SKIP_RE.sub(" ", text)               # [not transcribed: ...] markers
     text = TIMESTAMP_RE.sub("", text)   # strip our own [00:01:23] stamps
     text = SPEAKER_RE.sub("", text)     # and "Speaker 1:" labels
     text = text.lower().replace("’", "'")
@@ -163,6 +165,7 @@ def load_hypothesis_text(path: Path) -> str:
             return data["text"]
         return " ".join(seg.get("text", "") for seg in data.get("segments", []))
     text = path.read_text(encoding="utf-8")
+    text = SKIP_RE.sub(" ", text)
     return "" if text.strip() == NO_SPEECH_LABEL else text
 
 

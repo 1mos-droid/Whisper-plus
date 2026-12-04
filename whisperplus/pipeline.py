@@ -38,6 +38,10 @@ class Config:
     # VAD / chunking
     vad_threshold: float = 0.5
     max_chunk_s: float = 25.0
+    # report omitted stretches where a lenient detector (this threshold) hears
+    # possible speech, if at least skip_min_s long; 0 turns the check off
+    skip_check_threshold: float = 0.25
+    skip_min_s: float = 1.0
     # diarization
     diarize: bool = False
     diarize_engine: str = "onnx"          # "onnx" (no token) or "pyannote"
@@ -64,6 +68,10 @@ class Config:
             errs.append(f"max chunk must be between 1 and 30 seconds (got {self.max_chunk_s})")
         if not 0 < self.vad_threshold < 1:
             errs.append(f"VAD threshold must be between 0 and 1 (got {self.vad_threshold})")
+        if not 0 <= self.skip_check_threshold < 1:
+            errs.append(f"skip-check threshold must be 0 (off) or below 1 (got {self.skip_check_threshold})")
+        elif self.skip_check_threshold >= self.vad_threshold:
+            errs.append("skip-check threshold must be lower than the VAD threshold, or 0 to turn it off")
         if self.batch_size < 1:
             errs.append("batch size must be at least 1")
         for name in ("num_speakers", "min_speakers", "max_speakers"):
@@ -147,10 +155,27 @@ class Transcriber:
         log(f"[2/8] VAD found {speech_s / 60:.1f} min of speech in {len(speech)} regions")
 
         chunks = cut(audio, plan_chunks(speech, max_len=cfg.max_chunk_s))  # 3
+
+        # What did the model NOT hear that might be speech? (doesn't change input)
+        skipped = []
+        if cfg.skip_check_threshold > 0:
+            from .vad import find_skipped
+            s = clock()
+            skipped = find_skipped(audio, [(c.start, c.end) for c in chunks],
+                                   threshold=cfg.skip_check_threshold, min_len=cfg.skip_min_s)
+            t["skip_check"] = clock() - s
+            if skipped:
+                total = sum(g["seconds"] for g in skipped)
+                warnings.append(f"{len(skipped)} stretch(es), {total:.1f} s in all, may contain speech "
+                                "but were not transcribed: see 'skipped'")
+                log(f"[!] {len(skipped)} possibly-spoken stretch(es) ({total:.1f} s) left out; "
+                    "listed for review")
+
         if not chunks:
             log("[3/8] no speech found: skipping the model")
             return Transcript(source=str(path), model=cfg.model, duration=round(duration, 3),
-                              segments=[], words=[], timings=t, status="no_speech")
+                              segments=[], words=[], timings=t, status="no_speech",
+                              warnings=warnings, skipped=skipped)
         log(f"[3/8] {len(chunks)} chunks")
 
         # Diarization doesn't depend on the ASR result, so it runs in a
@@ -228,4 +253,4 @@ class Transcriber:
                                   for w in warnings) else "ok"
         return Transcript(source=str(path), model=cfg.model, duration=round(duration, 3),
                           segments=segments, words=words, timings=t,
-                          status=status, warnings=warnings)
+                          status=status, warnings=warnings, skipped=skipped)

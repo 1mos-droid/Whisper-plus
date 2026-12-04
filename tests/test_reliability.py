@@ -481,3 +481,32 @@ def test_cleanup_keeps_score_for_punctuation_but_not_for_vocab_swaps():
     assert seg.vocab_swaps == ["kakrobiti -> Kokrobitey,"]
     assert ws[3].text == "Kokrobitey," and ws[3].confidence is None
     assert ws[0].text == "We" and ws[0].confidence == 0.5
+
+
+def test_subtract_intervals():
+    from whisperplus.vad import subtract
+    assert subtract([(0, 10)], [(2, 3), (5, 7)]) == [(0, 2), (3, 5), (7, 10)]
+    assert subtract([(0, 10)], [(0, 10)]) == []
+    assert subtract([(1, 2), (4, 6)], [(1.5, 5)]) == [(1, 1.5), (5, 6)]
+    assert subtract([(0, 1)], []) == [(0, 1)]
+
+
+def test_skipped_stretches_appear_in_text_but_are_not_scored(tmp_path):
+    from whisperplus.outputs import to_txt
+    from whisperplus.evaluate import load_hypothesis_text, normalise
+    t = Transcript("x", "m", 10, [Segment(0, 2, "hello there"), Segment(8, 9, "goodbye")], [],
+                   skipped=[{"start": 3.0, "end": 9.7, "seconds": 6.7}])
+    txt = to_txt(t)
+    lines = txt.splitlines()
+    assert lines[1] == "[00:00:03] [not transcribed: 6.7 s that may contain speech]"
+    (tmp_path / "x.txt").write_text(txt)
+    assert normalise(load_hypothesis_text(tmp_path / "x.txt")) == "hello there goodbye"
+    silent = Transcript("y", "m", 5, [], [], status="no_speech",
+                        skipped=[{"start": 1.0, "end": 3.0, "seconds": 2.0}])
+    assert "not transcribed" in to_txt(silent) and "no speech detected" in to_txt(silent)
+
+
+def test_skip_check_settings_are_validated():
+    assert Config(skip_check_threshold=0.6).validate()          # must be below the VAD threshold
+    assert not Config(skip_check_threshold=0).validate()        # 0 = off
+    assert not Config().validate()

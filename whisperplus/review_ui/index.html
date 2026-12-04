@@ -74,6 +74,13 @@
   .fix ins { color: var(--ins); text-decoration: none; border-bottom: 2px solid var(--ins); margin-left: 3px; }
   .fix.sel ins, .fix.sel del { background: var(--select); }
   .note { font-family: var(--sans); color: var(--ink-soft); font-size: 13px; }
+  .gap {
+    font-family: var(--sans); font-size: 14px; color: var(--del); background: none; cursor: pointer;
+    border: 1px dashed var(--del); border-radius: 6px; padding: 6px 10px; text-align: left;
+  }
+  .gap:hover { background: #FBEDEC; }
+  .gap.sel { background: var(--select); }
+  .checked { font-family: var(--sans); font-size: 14px; color: var(--ink-soft); }
 
   /* changes rail */
   .rail { position: sticky; top: 140px; align-self: start; }
@@ -141,11 +148,13 @@
 </main>
 
 <section class="edit" id="edit" aria-label="Correct the selected words">
-  <div class="orig">Heard as <q id="orig"></q></div>
+  <div class="orig" id="origline">Heard as <q id="orig"></q></div>
+  <div class="orig" id="gapline" hidden>The model never heard this stretch. Type what was said, or mark that nothing was.</div>
   <div class="row">
     <input type="text" id="fix" aria-label="Correction" autocomplete="off" spellcheck="true">
     <label id="glosslabel"><input type="checkbox" id="gloss"> Add to course glossary</label>
     <button class="btn" id="save" type="button">Save correction</button>
+    <button class="btn quiet" id="nothing" type="button" hidden>Nothing said here</button>
     <button class="btn quiet" id="replay" type="button">Play again</button>
     <button class="btn quiet" id="revert" type="button">Undo correction</button>
     <button class="btn quiet" id="close" type="button">Close</button>
@@ -192,11 +201,31 @@
 
     sheet.replaceChildren();
     wordEls = [];
-    if (S.status === "no_speech" || !S.segments.length) {
+    if ((S.status === "no_speech" || !S.segments.length) && !(S.skipped || []).length) {
       sheet.append(el("p", "empty", "No speech was found in this recording, so there is nothing to correct."));
     }
+    const fixByGap = new Map(S.corrections.filter((c) => c.target.kind === "gap").map((c) => [c.target.index, c]));
+    const gapsLeft = (S.skipped || []).map((g, i) => ({ ...g, index: i }));
+    const gapRow = (g) => {
+      const row = el("div", "seg");
+      const when = el("button", "when", fmt(g.start));
+      when.type = "button"; when.title = "Play from here";
+      when.onclick = () => playRange(g.start, g.end);
+      const body = el("div", "text");
+      const c = fixByGap.get(g.index);
+      if (c) body.append(fixEl(c));
+      else {
+        const b = el("button", "gap", `Not transcribed: ${g.seconds.toFixed(1)} s that may contain speech. Listen and fill in.`);
+        b.type = "button"; b.dataset.gap = g.index;
+        b.onclick = () => select({ kind: "gap", index: g.index }, g.start, g.end);
+        body.append(b);
+      }
+      row.append(when, body);
+      return row;
+    };
     let lastSpeaker = null;
     for (const seg of S.segments) {
+      while (gapsLeft.length && gapsLeft[0].start < seg.start) sheet.append(gapRow(gapsLeft.shift()));
       const row = el("div", "seg");
       const when = el("button", "when", fmt(seg.start));
       when.type = "button"; when.title = "Play from here";
@@ -240,6 +269,7 @@
       row.append(when, body);
       sheet.append(row);
     }
+    while (gapsLeft.length) sheet.append(gapRow(gapsLeft.shift()));
     paintSelection();
     renderChanges();
   }
@@ -249,6 +279,7 @@
     span.dataset.fix = c.id;
     if (c.original) span.append(el("del", null, c.original));
     if (c.edited) span.append(el("ins", null, c.edited));
+    if (!c.edited && c.target.kind === "gap") span.append(el("span", "checked", "Checked: nothing to add here"));
     span.title = c.added_to_glossary ? "Corrected and added to the glossary" : "Corrected";
     span.onclick = () => { const [a, b] = spanTimes(c.target); select({ fix: c.id }, a, b); };
     if (sel && sel.fix === c.id) span.classList.add("sel");
@@ -266,7 +297,7 @@
       b.type = "button";
       const [a] = spanTimes(c.target);
       if (c.original) b.append(el("span", "was", c.original), " ");
-      b.append(el("span", "now-t", c.edited || "(deleted)"));
+      b.append(el("span", "now-t", c.edited || (c.target.kind === "gap" ? "(checked: nothing said)" : "(deleted)")));
       b.append(el("div", "meta", `${fmt(a)}${c.added_to_glossary ? ", added to glossary" : ""}`));
       b.onclick = () => { const [x, y] = spanTimes(c.target); select({ fix: c.id }, x, y); const n = sheet.querySelector(`[data-fix="${c.id}"]`); if (n) n.scrollIntoView({ block: "center", behavior: "smooth" }); };
       li.append(b);
@@ -276,6 +307,7 @@
 
   function spanTimes(t) {
     if (t.kind === "segment") { const s = S.segments[t.index]; return [s.start, s.end]; }
+    if (t.kind === "gap") { const g = S.skipped[t.index]; return [g.start, g.end]; }
     return [S.words[t.start].start, S.words[t.end].end];
   }
 
@@ -307,6 +339,7 @@
     if (sel.kind === "words") for (let i = sel.start; i <= sel.end; i++) wordEls[i] && wordEls[i].classList.add("sel");
     if (sel.fix) { const n = sheet.querySelector(`[data-fix="${sel.fix}"]`); n && n.classList.add("sel"); }
     if (sel.kind === "segment") { const n = sheet.querySelector(`[data-seg="${sel.index}"]`); n && n.classList.add("sel"); }
+    if (sel.kind === "gap") { const n = sheet.querySelector(`[data-gap="${sel.index}"]`); n && n.classList.add("sel"); }
   }
 
   function currentCorrection() { return sel && sel.fix ? S.corrections.find((c) => c.id === sel.fix) : null; }
@@ -316,7 +349,12 @@
     let original, value;
     if (c) { original = c.original; value = c.edited; }
     else if (sel.kind === "words") { original = S.words.slice(sel.start, sel.end + 1).map((w) => w.text).join(" "); value = original; }
+    else if (sel.kind === "gap") { original = ""; value = ""; }
     else { original = S.segments[sel.index].text; value = original; }
+    const isGap = (c ? c.target.kind : sel.kind) === "gap";
+    $("origline").hidden = isGap;
+    $("gapline").hidden = !isGap;
+    $("nothing").hidden = !isGap;
     $("orig").textContent = original || "(nothing)";
     $("fix").value = value;
     $("gloss").checked = false;               // adding to the glossary is always a fresh, explicit choice
@@ -328,12 +366,13 @@
 
   function closeEditor() { $("edit").classList.remove("open"); sel = null; paintSelection(); }
 
-  async function save() {
+  async function save(nothingSaid) {
     const c = currentCorrection();
     const target = c ? c.target : sel;
-    const edited = $("fix").value.trim();
+    const edited = nothingSaid === true ? "" : $("fix").value.trim();
     const original = c ? c.original : $("orig").textContent;
-    if (!c && edited === original) { closeEditor(); return; }
+    if (!c && target.kind !== "gap" && edited === original) { closeEditor(); return; }
+    if (!c && target.kind === "gap" && !edited && nothingSaid !== true) { toast("Type what was said, or choose Nothing said here."); return; }
     try {
       const r = await api("/api/correct", { target, edited, add_to_glossary: $("gloss").checked, activity: takePending() });
       S = r.state;
@@ -341,7 +380,8 @@
       sel = null;
       render();
       $("edit").classList.remove("open");
-      toast(r.correction.added_to_glossary ? `Saved. "${r.correction.edited}" added to the glossary.` : "Correction saved.");
+      toast(r.correction.added_to_glossary ? `Saved. "${r.correction.edited}" added to the glossary.`
+            : (r.correction.target.kind === "gap" && !r.correction.edited ? "Marked as checked: nothing said." : "Correction saved."));
     } catch (e) { toast(e.message); }
   }
 
@@ -392,12 +432,13 @@
   $("rate").onchange = () => { audio.playbackRate = parseFloat($("rate").value); };
 
   // ------------------------------------------------------------ controls
-  $("save").onclick = save;
+  $("save").onclick = () => save(false);
+  $("nothing").onclick = () => save(true);
   $("revert").onclick = revert;
   $("close").onclick = closeEditor;
   $("replay").onclick = () => { const c = currentCorrection(); const t = c ? c.target : sel; if (!t) return; const [a, b] = spanTimes(t); playRange(a, b); };
   $("fix").addEventListener("keydown", (e) => {
-    if (e.key === "Enter") { e.preventDefault(); save(); }
+    if (e.key === "Enter") { e.preventDefault(); save(false); }
     if (e.key === "Escape") { e.preventDefault(); closeEditor(); }
   });
   document.addEventListener("keydown", (e) => {

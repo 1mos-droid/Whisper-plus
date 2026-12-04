@@ -9,7 +9,7 @@ A free transcription pipeline with speaker labels and custom vocabulary. It runs
 | Stage | What it's for |
 | --- | --- |
 | 1. Normalise (ffmpeg → 16 kHz mono) | Any format works: mp3, m4a, WhatsApp .opus, video |
-| 2. Voice activity detection (Silero) | Silence, music and applause are skipped, so the model can't invent text there |
+| 2. Voice activity detection (Silero) | Silence, music and applause are skipped, so the model can't invent text there. A second, lenient check lists any left-out stretch that may still hold speech (`skipped`), so a cut can't go unnoticed |
 | 3. Chunking at pauses | Long recordings without memory errors, and no words cut in half |
 | 4. Speech recognition | Parakeet (default), Whisper or Qwen3-ASR, biased towards your vocabulary |
 | 5. Stitch + segment | Every recognised word lands on one timeline as readable sentences. Words with no timestamp are kept with an estimated time, marked `approx` |
@@ -111,6 +111,8 @@ Everything is saved as you go to `lecture.review.json`, next to the transcript:
 - **Corrections:** each one with the original and edited text.
 - **Review time:** active time for the whole clip, counted while the page is visible and you're listening or using it. It includes listening and the time before your first edit. Listening time and time-to-first-edit are also recorded separately.
 - **Glossary additions:** the terms you chose to add.
+
+**Skipped stretches:** if the speech detector left out a stretch of at least 1 second that may contain speech, the page shows it in place as "Not transcribed: 6.7 s that may contain speech". Click it to listen, then either type what was said or choose "Nothing said here". Both are logged. The `.txt` output shows the same marker, and the JSON lists each stretch under `skipped`. `--skip-check-threshold` sets how lenient the check is (default 0.25; 0 turns it off). The check never changes what the model hears.
 
 Words you correct get estimated timings and no confidence score, because they're your words, not the model's. The JSON also stores each word's `confidence` and its `confidence_source` where the model provides one; `parakeet-onnx` does, the Whisper ONNX baseline doesn't. The page doesn't use these scores yet. Flagging doubtful words waits until the pilot shows it saves time.
 
