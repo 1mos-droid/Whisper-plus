@@ -155,6 +155,7 @@ class Segmenter:
         self.start: Optional[int] = None   # sample where the open phrase began
         self.energy: list[float] = []      # per-frame RMS, to find a quiet place to cut
         self.n = 0                         # samples seen so far
+        self.stale_ends = 0                # pause ends dropped because they fell behind a forced cut
 
     def push(self, frame: np.ndarray) -> list[tuple[int, int, int, str]]:
         """Feed one float32 frame; return any phrases it closed.
@@ -171,7 +172,15 @@ class Segmenter:
             # VADIterator's end = real end + pad - one frame; undo the pad
             # to know when the speaker actually stopped.
             end = min(ev["end"], self.n)
-            out.append((self.start, end, max(self.start, end - self.pad), "pause"))
+            if end - self.start >= FRAME:
+                out.append((self.start, end, max(self.start, end - self.pad), "pause"))
+            else:
+                # Stale end: the VAD only now confirms a pause that began before
+                # our last forced cut, so its endpoint is at or behind the cut
+                # (seen: cut at 10.016 s, pause end at 9.960 s). That audio was
+                # already decoded with the previous phrase; emitting it would
+                # give the decoder a backwards, empty range.
+                self.stale_ends += 1
             self.start = None
         if self.start is not None and self.n - self.start >= self.max_span:
             # No pause for max_span_s: cut at the quietest frame in the last
@@ -340,6 +349,7 @@ class LiveReplay:
             "audio_s": round(len(src) / SAMPLE_RATE, 3), "wall_s": round(wall, 3),
             "phrases": len(phrases), "empty_phrases": sum(1 for p in phrases if not p.text),
             "forced_cuts": sum(1 for p in phrases if p.reason == "forced"),
+            "stale_pause_ends": seg.stale_ends,
             "latency": _stats([p.latency for p in timed]),
             "latency_pause_only": _stats([p.latency for p in phrases if p.reason == "pause"]),
             "pause_wait": _stats([p.pause_wait for p in timed]),

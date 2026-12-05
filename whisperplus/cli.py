@@ -501,7 +501,8 @@ def print_live_summary(s: dict) -> None:
           f"warm-up decode {c['warmup_decode_s']:.2f})")
     print(f"audio / wall    {s['audio_s']:.1f}s / {s['wall_s']:.1f}s   decode RTF {s['decode_rtf']:.3f}   "
           f"capture lag max {s['capture_lag_max_s']:.3f}s")
-    print(f"phrases         {s['phrases']}  (forced cuts {s['forced_cuts']}, empty {s['empty_phrases']})")
+    print(f"phrases         {s['phrases']}  (forced cuts {s['forced_cuts']}, stale pause ends dropped {s['stale_pause_ends']}, "
+          f"empty {s['empty_phrases']})")
     for key, label in (("latency", "speech end -> text"), ("pause_wait", "  pause detection"),
                        ("queue_wait", "  queue wait"), ("decode_s", "  decode")):
         st = s[key]

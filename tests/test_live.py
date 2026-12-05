@@ -148,3 +148,33 @@ def test_replay_survives_a_failing_decode(tmp_path):
                       vad_factory=lambda: FakeVAD({1: {"start": 0}}))
     s = live.run(src, tmp_path, "clip")
     assert s["errors"] and s["recording"]["identical"]  # recognition failed, recording didn't
+
+
+def test_pause_end_behind_a_forced_cut_is_dropped_not_sent_backwards():
+    # Reproduces the reported case: forced cut at 10.016 s, then the VAD's
+    # pending pause ends at 9.960 s, behind the cut.
+    cut_frame = 312                    # (312 + 1) * 512 = 160256 samples = 10.016 s
+    stale_end = int(9.960 * SR)        # 159360 samples, before the cut
+    seg = Segmenter(LiveConfig(max_span_s=10.0), vad=FakeVAD({1: {"start": 0}, 330: {"end": stale_end}}))
+    loud = np.full(FRAME, 0.5, dtype=np.float32)
+    out = []
+    for k in range(340):
+        out += seg.push(np.zeros(FRAME, dtype=np.float32) if k == cut_frame else loud)
+    assert [(r, e) for _, e, _, r in out] == [("forced", (cut_frame + 1) * FRAME)]
+    assert all(end > start for start, end, _, _ in out)
+    assert seg.stale_ends == 1 and seg.start is None
+    assert seg.flush() == []           # nothing left open, nothing empty sent to the decoder
+
+
+def test_pause_end_just_after_a_forced_cut_is_still_kept():
+    seg = Segmenter(LiveConfig(max_span_s=3.0), vad=FakeVAD({1: {"start": 0}}))
+    loud = np.full(FRAME, 0.5, dtype=np.float32)
+    out = []
+    while not out:
+        out += seg.push(loud)
+    cut = out[0][1]
+    seg.vad.events[seg.vad.k + 5] = {"end": cut + 4 * FRAME}  # speech carried on past the cut
+    for _ in range(6):
+        out += seg.push(loud)
+    assert out[1][:2] == (cut, cut + 4 * FRAME) and out[1][3] == "pause"
+    assert seg.stale_ends == 0
