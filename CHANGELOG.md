@@ -7,6 +7,7 @@ All notable changes to whisper-plus. Versions follow [semantic versioning](https
 Transcription text is unchanged from v0.2.1, which stays the baseline for the pilot. This adds the foundations for the review screen, and scoring fixes.
 
 ### Added
+- Experimental, branch `live-replay` only: `whisperplus live-replay` replays a recording at real speed through a live path (streaming VAD, pause-delimited phrases, forced cuts past `--max-span`), saves a recording verified by sample count and PCM SHA-256, and logs per-phrase pause wait, queue wait, decode time and end-of-speech-to-text latency. No microphone, live notes or UI yet.
 - **Review page** (`whisperplus review transcript.json --audio rec.mp3 --glossary course.txt`), served on 127.0.0.1 only. Click a word to hear it in context, shift-click a phrase, type the fix. Corrections show next to the struck-out original and can be undone. "Export corrected transcript" writes `<name>.reviewed.*`; the original JSON is never changed.
 - **Correction log** (`<name>.review.json`), saved as you go:
   - every correction, with the original and edited text;

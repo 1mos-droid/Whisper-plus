@@ -5,6 +5,7 @@
     whisperplus benchmark --audio bench/audio --refs bench/refs \\
         --models whisper-large-v3-onnx,parakeet-onnx
     whisperplus review outputs/lecture.json --audio lecture.mp3 --glossary course.txt
+    whisperplus live-replay lecture.mp3 --reference lecture.txt --offline outputs/lecture.json
     whisperplus doctor
 
 Batch rules: every input and setting is checked BEFORE any model loads; each
@@ -442,6 +443,86 @@ def cmd_doctor(a) -> int:
     return 0 if ok else 1
 
 
+def cmd_live_replay(a) -> int:
+    """Replay one recording at real speed through the live path and time it."""
+    import json
+    import tempfile
+
+    from .audio import normalise
+    from .evaluate import load_hypothesis_text, score
+    from .live import LiveConfig, LiveReplay
+
+    src = Path(a.input)
+    if not src.is_file():
+        raise UsageError(f"no such file: {src}")
+    for label, path in (("reference", a.reference), ("offline transcript", a.offline)):
+        if path and not Path(path).is_file():
+            raise UsageError(f"{label} not found: {path}")
+    if a.offline and not a.reference:
+        raise UsageError("--offline needs --reference: both transcripts are scored against it")
+    cfg = LiveConfig(model=a.model, device=a.device, vad_threshold=a.vad_threshold,
+                     min_silence_ms=a.min_silence_ms, max_span_s=a.max_span, speed=a.speed,
+                     vocab=_vocab(a.vocab), vocab_boost=a.vocab_boost)
+    bad = cfg.validate()
+    if bad:
+        raise UsageError("; ".join(bad))
+    out, name = Path(a.out), a.name or src.stem
+    targets = [out / f"{name}.live.{ext}" for ext in ("wav", "txt", "jsonl", "summary.json")]
+    if not a.overwrite and any(t.exists() for t in targets):
+        raise UsageError(f"{name}.live.* already exists in {out}; pass --overwrite to replace it")
+
+    with tempfile.TemporaryDirectory(prefix="wp_live_") as tmp:
+        wav = normalise(src, tmp)  # before the clock starts: decoding the file isn't "live" work
+        print(f"loading {cfg.model} (cold start, timed separately) ...")
+        live = LiveReplay(cfg)
+        print(f"cold start {live.cold_start['total_s']:.1f}s; replaying {src.name} at {cfg.speed:g}x")
+        summary = live.run(wav, out, name)
+    summary["source"] = str(src)
+    summary["cold_start"] = live.cold_start
+    if a.reference:
+        ref = Path(a.reference).read_text(encoding="utf-8")
+        live_text = Path(summary["text_path"]).read_text(encoding="utf-8")
+        summary["wer_live"] = score(ref, live_text)
+        if a.offline:
+            summary["wer_offline"] = score(ref, load_hypothesis_text(Path(a.offline)))
+            summary["offline_path"] = str(a.offline)
+    path = out / f"{name}.live.summary.json"
+    path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    print_live_summary(summary)
+    print(f"\nwrote {path}")
+    ok = summary["recording"]["identical"] and not summary["errors"]
+    return 0 if ok else 1
+
+
+def print_live_summary(s: dict) -> None:
+    f = lambda x: "-" if x is None else f"{x:.2f}"  # noqa: E731
+    c = s["cold_start"]
+    print(f"\ncold start      {c['total_s']:.2f}s  (VAD {c['vad_load_s']:.2f}, model {c['asr_load_s']:.2f}, "
+          f"warm-up decode {c['warmup_decode_s']:.2f})")
+    print(f"audio / wall    {s['audio_s']:.1f}s / {s['wall_s']:.1f}s   decode RTF {s['decode_rtf']:.3f}   "
+          f"capture lag max {s['capture_lag_max_s']:.3f}s")
+    print(f"phrases         {s['phrases']}  (forced cuts {s['forced_cuts']}, empty {s['empty_phrases']})")
+    for key, label in (("latency", "speech end -> text"), ("pause_wait", "  pause detection"),
+                       ("queue_wait", "  queue wait"), ("decode_s", "  decode")):
+        st = s[key]
+        print(f"{label:<20}median {f(st['median'])}s   p95 {f(st['p95'])}s   max {f(st['max'])}s")
+    tr = s.get("queue_wait_trend")
+    print(f"queue depth max {s['max_queue_depth']}" + (
+        f"   queue wait median first/last third {tr['first_third_median']:.2f}/{tr['last_third_median']:.2f}s"
+        if tr else ""))
+    r = s["recording"]
+    print(f"recording       {'IDENTICAL' if r['identical'] else 'MISMATCH'} to source "
+          f"({r['recorded_samples']}/{r['source_samples']} samples, sha256 {r['recorded_sha256'][:12]}"
+          f" vs {r['source_sha256'][:12]})" + (f"  error: {r['error']}" if r["error"] else ""))
+    for key, label in (("wer_live", "live WER"), ("wer_offline", "offline WER")):
+        if key in s:
+            w = s[key]
+            print(f"{label:<16}{f(w['wer'])}%  (sub {w['substitutions']}, del {w['deletions']}, "
+                  f"ins {w['insertions']}, {w['ref_words']} ref words)")
+    for e in s["errors"]:
+        print(f"ERROR {e}")
+
+
 def main(argv=None):
     import argparse
 
@@ -486,6 +567,25 @@ def main(argv=None):
     r.add_argument("--port", type=int, default=8765, help="0 = pick a free port")
     r.add_argument("--no-browser", action="store_true", help="don't open a browser window")
     r.set_defaults(func=cmd_review)
+
+    lv = sub.add_parser("live-replay", help="replay a recording at real speed through the live path "
+                                            "and log per-phrase timing (no microphone)")
+    lv.add_argument("input", help="recording to replay")
+    lv.add_argument("--out", default="live_out")
+    lv.add_argument("--name", help="output name (default: the input's name)")
+    lv.add_argument("--reference", help="reference transcript: score the live draft (strict WER)")
+    lv.add_argument("--offline", help="offline transcript (.json) of the same recording, scored "
+                                      "against the same reference for comparison")
+    lv.add_argument("--model", default="parakeet-onnx")
+    lv.add_argument("--device", default="cpu", choices=["auto", "cuda", "cpu"])
+    lv.add_argument("--vad-threshold", type=float, default=0.5)
+    lv.add_argument("--min-silence-ms", type=int, default=400, help="pause that ends a phrase")
+    lv.add_argument("--max-span", type=float, default=10.0, help="longest phrase before a forced cut (s)")
+    lv.add_argument("--speed", type=float, default=1.0, help="1 = real time (only change for testing)")
+    lv.add_argument("--vocab", help="glossary as hotwords (decodes each phrase twice: slower)")
+    lv.add_argument("--vocab-boost", type=float, default=3.0)
+    lv.add_argument("--overwrite", action="store_true")
+    lv.set_defaults(func=cmd_live_replay)
 
     d = sub.add_parser("doctor", help="check ffmpeg, packages, GPU, disk and models")
     d.set_defaults(func=cmd_doctor)
