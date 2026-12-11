@@ -220,6 +220,9 @@ func TestPythonReadsWhatGoWrote(t *testing.T) {
 	check := exec.Command(py, "-c", "import whisperplus.review")
 	check.Env = append(os.Environ(), "PYTHONPATH="+root)
 	if err := check.Run(); err != nil {
+		if os.Getenv("WHISPERPLUS_REQUIRE_PARITY") != "" {
+			t.Fatalf("python with whisperplus not available: %v", err)
+		}
 		t.Skip("python with whisperplus not available")
 	}
 	// The same session, step by step, in Go here and in Python below

@@ -7,6 +7,8 @@ dist/
 outputs/
 bench_out/
 audio/
+# ...but not the web app's audio API route
+!web/app/api/**/audio/
 transcripts.zip
 results.csv
 .env

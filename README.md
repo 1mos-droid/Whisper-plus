@@ -58,6 +58,17 @@ The full list is in `tests/test_reliability.py`.
 
 The default model runs on CPU, so the GPU is optional. On Kaggle, use *File → Import notebook* with this repo's notebook URL.
 
+## Use the app
+
+whisper+ also comes as an app that runs on your own computer: drop in recordings (or record from the microphone), watch each one go through the pipeline, then check the transcript against the audio, name the speakers and export corrected files. It's built with Next.js and Go, and drives this Python pipeline.
+
+```bash
+pip install -e .                  # the pipeline, once
+cd web && npm install && npm run dev
+```
+
+Then open http://127.0.0.1:3000. You need Node.js 20.9+, Go 1.24+ and ffmpeg. See [`web/README.md`](web/README.md) for production use, settings and how it works.
+
 ## Models
 
 | Name | Status | Notes |
@@ -149,9 +160,15 @@ whisperplus/
   review.py        correction log, review time, explicit glossary additions, export
   review_server.py local review server (127.0.0.1, standard library only)
   review_ui/       the review page (one HTML file, works offline)
+  worker.py        long-lived JSON-lines worker the web app drives (progress, playback copy, waveform)
   cli.py           whisperplus command: transcribe, eval, benchmark, review, doctor
+web/             the app: Next.js front end, Go API and job engine (see web/README.md)
+  app/             pages, and app/api/**/route.go (thin Go route handlers)
+  internal/        Go: store (files + locks), engine (queue + worker), review (Python parity), api
+  components/      the studio, the transcript desk (waveform, editor, side panel), shared UI
 tests/          pytest -q   (real models: WHISPERPLUS_RUN_MODELS=1 pytest -q tests/test_models.py)
-.github/        CI: fast tests on every push and PR; real-model tests weekly, on tags, or on demand
+.github/        CI: fast tests and the web app (Go tests, typecheck, lint, build) on every push and PR;
+                real-model tests weekly, on tags, or on demand
 ```
 
 ## Known limits
@@ -164,7 +181,8 @@ tests/          pytest -q   (real models: WHISPERPLUS_RUN_MODELS=1 pytest -q tes
 ## Roadmap
 
 - [ ] Build the personal benchmark on real, consented Ghanaian audio and record the Whisper baseline
-- [ ] Test the GPU backends in a real Colab session; add a CI workflow that runs the tests on every push
+- [ ] Test the GPU backends in a real Colab session
 - [ ] Windowed processing for 3-hour+ recordings
 - [ ] Fine-tune the best model on Ghanaian-English audio
-- [ ] Live transcription and a simple UI, only after the above
+- [x] An app: upload, progress, review against the audio, speaker names, corrected exports (`web/`)
+- [ ] Live transcription
