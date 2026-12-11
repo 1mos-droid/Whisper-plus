@@ -53,6 +53,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: web/go.mod
+          cache: false  # standard library only: no go.sum to key a cache on
       - uses: actions/setup-node@v4
         with:
           node-version: 22

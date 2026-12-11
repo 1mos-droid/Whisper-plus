@@ -37,7 +37,7 @@ type Status struct {
 
 var (
 	ensureMu sync.Mutex
-	started  = map[string]bool{}
+	started  = map[string]*Runner{}
 )
 
 // Ensure starts this process's runner for the store, once. Only one process
@@ -47,12 +47,33 @@ var (
 func Ensure(st *store.Store) {
 	ensureMu.Lock()
 	defer ensureMu.Unlock()
-	if started[st.Root] {
+	if started[st.Root] != nil {
 		return
 	}
-	started[st.Root] = true
-	r := &Runner{st: st}
+	r := &Runner{st: st, stop: make(chan struct{}), done: make(chan struct{})}
+	started[st.Root] = r
 	go r.loop()
+}
+
+// Shutdown stops this process's runner for the store and waits (up to
+// timeout) until it has stopped writing there: worker stopped, lock
+// released. A job it was running stays marked running, so the next runner
+// requeues it, exactly as after a crash. Used by tests and on server exit.
+func Shutdown(st *store.Store, timeout time.Duration) bool {
+	ensureMu.Lock()
+	r := started[st.Root]
+	delete(started, st.Root)
+	ensureMu.Unlock()
+	if r == nil {
+		return true
+	}
+	close(r.stop)
+	select {
+	case <-r.done:
+		return true
+	case <-time.After(timeout):
+		return false
+	}
 }
 
 // Runner executes queued jobs one at a time.
@@ -60,7 +81,28 @@ type Runner struct {
 	st     *store.Store
 	worker *Process
 	status Status
-	logf   io.Writer
+	logf   io.WriteCloser
+	stop   chan struct{} // closed by Shutdown
+	done   chan struct{} // closed when the loop has exited
+}
+
+// sleep waits d, and reports false if the runner was told to stop meanwhile.
+func (r *Runner) sleep(d time.Duration) bool {
+	select {
+	case <-r.stop:
+		return false
+	case <-time.After(d):
+		return true
+	}
+}
+
+func (r *Runner) stopping() bool {
+	select {
+	case <-r.stop:
+		return true
+	default:
+		return false
+	}
 }
 
 func (r *Runner) lockPath() string   { return filepath.Join(r.st.Root, "runner.lock") }
@@ -80,24 +122,37 @@ func (r *Runner) loop() {
 	// Pdeathsig is tied to the OS thread that started the worker: keep this
 	// goroutine on one thread for good so the worker isn't killed early.
 	runtime.LockOSThread()
+	defer close(r.done)
 	for {
 		unlock, ok, err := store.TryLockFile(r.lockPath())
 		if err == nil && ok {
 			defer unlock()
 			break
 		}
-		time.Sleep(LockRetry)
+		if !r.sleep(LockRetry) {
+			return
+		}
 	}
 	if f, err := os.OpenFile(filepath.Join(r.st.Root, "worker.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
 		r.logf = f
 	}
+	defer func() {
+		// runs before the lock is released (defers run in reverse)
+		if r.worker != nil {
+			r.worker.Kill()
+			r.worker = nil
+		}
+		if r.logf != nil {
+			r.logf.Close()
+		}
+	}()
 	r.status = Status{PID: os.Getpid(), Since: time.Now().UTC()}
 	r.recoverJobs()
 	r.beat()
 
 	idleSince := time.Now()
 	lastBeat := time.Now()
-	for {
+	for !r.stopping() {
 		ids := r.st.Queued()
 		if len(ids) == 0 {
 			if r.worker != nil && time.Since(idleSince) > IdleTimeout {
@@ -109,7 +164,7 @@ func (r *Runner) loop() {
 				r.beat()
 				lastBeat = time.Now()
 			}
-			time.Sleep(PollInterval)
+			r.sleep(PollInterval)
 			continue
 		}
 		id := ids[0]
@@ -246,7 +301,12 @@ func (r *Runner) run(j *store.Job) {
 		return
 	}
 	r.status.CurrentJob = id
-	defer func() { r.status.CurrentJob = ""; r.beat() }()
+	defer func() {
+		r.status.CurrentJob = ""
+		if !r.stopping() {
+			r.beat()
+		}
+	}()
 
 	if err := r.ensureWorker(); err != nil {
 		r.finish(id, store.StatusFailed, err.Error(), nil)
@@ -295,6 +355,10 @@ func (r *Runner) run(j *store.Job) {
 	events := r.worker.Events()
 	for {
 		select {
+		case <-r.stop:
+			// leave the job marked running: the next runner requeues it
+			flush(true)
+			return
 		case ev, ok := <-events:
 			if !ok {
 				tail := r.worker.StderrTail(800)

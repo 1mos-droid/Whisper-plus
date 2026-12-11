@@ -122,6 +122,13 @@ func openStore(t *testing.T) *store.Store {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Registered after TempDir, so it runs first: the runner must stop
+	// writing before the folder is removed.
+	t.Cleanup(func() {
+		if !Shutdown(st, 10*time.Second) {
+			t.Error("runner did not stop")
+		}
+	})
 	return st
 }
 
@@ -260,5 +267,56 @@ func TestGlossaryNamesCannotBePaths(t *testing.T) {
 		if !ValidGlossaryName(good) {
 			t.Errorf("%q refused", good)
 		}
+	}
+}
+
+// snapshot lists every file under root with its size and modification time.
+func snapshot(t *testing.T, root string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	filepath.Walk(root, func(p string, info os.FileInfo, err error) error {
+		if err == nil {
+			out[p] = fmt.Sprint(info.Size(), info.ModTime().UnixNano())
+		}
+		return nil
+	})
+	return out
+}
+
+func TestShutdownStopsAllWritesAndRequeuesTheJob(t *testing.T) {
+	st := openStore(t)
+	slow := newJob(t, st, "SLOW")
+	st.Enqueue(slow.ID)
+	Ensure(st)
+	waitFor(t, st, slow.ID, store.StatusRunning)
+	if !Shutdown(st, 10*time.Second) {
+		t.Fatal("runner did not stop")
+	}
+	// nothing may change in the store once Shutdown has returned
+	before := snapshot(t, st.Root)
+	time.Sleep(20 * PollInterval)
+	if after := snapshot(t, st.Root); fmt.Sprint(after) != fmt.Sprint(before) {
+		t.Fatalf("store changed after shutdown:\nbefore %v\nafter  %v", before, after)
+	}
+	unlock, ok, err := store.TryLockFile(filepath.Join(st.Root, "runner.lock"))
+	if err != nil || !ok {
+		t.Fatalf("runner lock still held after shutdown (ok=%v err=%v)", ok, err)
+	}
+	unlock()
+	// the interrupted job is still marked running; a new runner requeues it
+	if j, _ := st.Get(slow.ID); j.Status != store.StatusRunning {
+		t.Fatalf("interrupted job is %s, want running until recovered", j.Status)
+	}
+	Ensure(st)
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		if j, _ := st.Get(slow.ID); j.Attempts >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			j, _ := st.Get(slow.ID)
+			t.Fatalf("job was not picked up again: %+v", j)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
