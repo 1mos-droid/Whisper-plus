@@ -182,7 +182,8 @@ class Transcriber:
     def _asr_in_groups(self, chunks, report):
         """Run the backend over the chunks, reporting progress between groups.
 
-        Each group is a whole multiple of the batch size, and every backend
+        Each group is a whole multiple of the backend's own batch size (its
+        batch_size attribute, else the configured one), and every backend
         batches its input in order, so every chunk keeps the same batch
         partner it would have had in one call (the empty-chunk fixture shows
         partners can change the result). Without a reporter: one call.
@@ -191,7 +192,8 @@ class Transcriber:
         prompt = ", ".join(cfg.vocab) if cfg.vocab else None
         if report is None:
             return self.backend.transcribe(chunks, language=cfg.language, prompt=prompt)
-        group = max(cfg.batch_size, 1) * 4  # even, so also a multiple of parakeet-onnx's batch of 2
+        unit = max(int(getattr(self.backend, "batch_size", None) or cfg.batch_size), 1)
+        group = unit * max(1, 4 // unit)  # about 4 chunks (2 min of audio) per report
         results = []
         for i in range(0, len(chunks), group):
             results += self.backend.transcribe(chunks[i:i + group], language=cfg.language, prompt=prompt)
