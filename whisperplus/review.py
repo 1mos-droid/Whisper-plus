@@ -9,6 +9,8 @@ transcript, in <name>.review.json:
                editing, including the time before the first edit; plus
                listening time on its own and time-to-first-edit
   glossary     terms YOU chose to add to the course glossary (never automatic)
+  speakers     names you gave the diarizer's labels ("SPEAKER_00" -> "Ama");
+               applied to the export, never to the original transcript
 
 The original transcript JSON is never modified. export() writes the corrected
 version to <name>.reviewed.json/.txt/.srt/.vtt, with every correction listed.
@@ -107,6 +109,7 @@ class ReviewSession:
             log = json.loads(self.log_path.read_text(encoding="utf-8"))
             log.setdefault("corrections", [])
             log.setdefault("glossary_added", [])
+            log.setdefault("speaker_names", {})
             t = log.setdefault("timing", {})
             for k in ("active_seconds", "listening_seconds"):
                 t.setdefault(k, 0.0)
@@ -119,6 +122,7 @@ class ReviewSession:
             "created": _now(), "updated": _now(),
             "corrections": [],
             "glossary_added": [],
+            "speaker_names": {},
             "timing": {"active_seconds": 0.0, "listening_seconds": 0.0,
                        "first_edit_active_seconds": None, "sittings": 1},
         }
@@ -220,6 +224,29 @@ class ReviewSession:
             return self.transcript.skipped[target["index"]]["start"]
         return self.transcript.segments[target["index"]].start
 
+    def rename_speaker(self, label: str, name: str) -> dict:
+        """Give a diarizer label a person's name; an empty name removes it."""
+        label, name = str(label), " ".join(str(name).split())
+        known = {w.speaker for w in self.transcript.words} | {s.speaker for s in self.transcript.segments}
+        if not label or label not in known:
+            raise ValueError(f"no speaker labelled '{label}' in this transcript")
+        if len(name) > 80:
+            raise ValueError("speaker name is too long (80 characters at most)")
+        with self._lock:
+            names = self.log.setdefault("speaker_names", {})
+            if name and name != label:
+                names[label] = name
+            else:
+                names.pop(label, None)
+            self.save()
+            return dict(names)
+
+    def _speaker(self, label):
+        """The display name for a label (the label itself when unnamed)."""
+        if label is None:
+            return None
+        return self.log.get("speaker_names", {}).get(label, label)
+
     def revert(self, correction_id: int) -> bool:
         with self._lock:
             before = len(self.log["corrections"])
@@ -257,7 +284,7 @@ class ReviewSession:
             c = by_start.get(i)
             if c is None:
                 w = t.words[i]
-                words.append(Word(w.start, w.end, w.text, w.speaker, w.approx,
+                words.append(Word(w.start, w.end, w.text, self._speaker(w.speaker), w.approx,
                                   w.confidence, w.confidence_source))
                 i += 1
                 continue
@@ -267,7 +294,7 @@ class ReviewSession:
             step = (hi - lo) / max(len(tokens), 1)
             for n, tok in enumerate(tokens):  # a deletion (empty edit) adds nothing
                 words.append(Word(round(lo + n * step, 3), round(lo + (n + 1) * step, 3), tok,
-                                  speaker=span[0].speaker, approx=True))
+                                  speaker=self._speaker(span[0].speaker), approx=True))
             i = c["target"]["end"] + 1
         seg_fix = {c["target"]["index"]: c["edited"] for c in self.log["corrections"]
                    if c["target"]["kind"] == "segment"}
@@ -278,7 +305,7 @@ class ReviewSession:
             if not s.words:
                 text = seg_fix.get(idx, s.text)
                 if text:
-                    coarse.append(Segment(s.start, s.end, text, s.speaker, [], approx=True,
+                    coarse.append(Segment(s.start, s.end, text, self._speaker(s.speaker), [], approx=True,
                                           raw_text=s.text if idx in seg_fix else s.raw_text))
         for i, text in gap_fix.items():  # words the model never heard, typed in
             g = t.skipped[i]
@@ -355,4 +382,5 @@ class ReviewSession:
             "gap_summary": self.gap_summary(),
             "corrections": self.log["corrections"],
             "timing": self.log["timing"],
+            "speaker_names": self.log.get("speaker_names", {}),
         }

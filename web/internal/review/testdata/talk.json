@@ -1,0 +1,261 @@
+{
+  "source": "talk.mp3",
+  "model": "parakeet-onnx",
+  "duration": 20.0,
+  "segments": [
+    {
+      "start": 0.5,
+      "end": 2.7,
+      "text": "Good morning, welcome to Campsa.",
+      "speaker": "Speaker 1",
+      "words": [
+        {
+          "start": 0.5,
+          "end": 0.8,
+          "text": "Good",
+          "speaker": "Speaker 1",
+          "approx": false,
+          "confidence": 0.98,
+          "confidence_source": "t"
+        },
+        {
+          "start": 0.8,
+          "end": 1.2,
+          "text": "morning",
+          "speaker": "Speaker 1",
+          "approx": false,
+          "confidence": 0.95,
+          "confidence_source": "t"
+        },
+        {
+          "start": 1.2,
+          "end": 1.3,
+          "text": ",",
+          "speaker": "Speaker 1",
+          "approx": false,
+          "confidence": null,
+          "confidence_source": null
+        },
+        {
+          "start": 1.4,
+          "end": 1.9,
+          "text": "welcome",
+          "speaker": "Speaker 1",
+          "approx": false,
+          "confidence": 0.9,
+          "confidence_source": "t"
+        },
+        {
+          "start": 1.9,
+          "end": 2.0,
+          "text": "to",
+          "speaker": "Speaker 1",
+          "approx": false,
+          "confidence": 0.99,
+          "confidence_source": "t"
+        },
+        {
+          "start": 2.0,
+          "end": 2.6,
+          "text": "Campsa",
+          "speaker": "Speaker 1",
+          "approx": false,
+          "confidence": 0.41,
+          "confidence_source": "t"
+        },
+        {
+          "start": 2.6,
+          "end": 2.7,
+          "text": ".",
+          "speaker": "Speaker 1",
+          "approx": false,
+          "confidence": null,
+          "confidence_source": null
+        }
+      ],
+      "approx": false,
+      "raw_text": null,
+      "vocab_swaps": []
+    },
+    {
+      "start": 4.0,
+      "end": 5.0,
+      "text": "Thank you Ama.",
+      "speaker": "Speaker 2",
+      "words": [
+        {
+          "start": 4.0,
+          "end": 4.3,
+          "text": "Thank",
+          "speaker": "Speaker 2",
+          "approx": false,
+          "confidence": 0.97,
+          "confidence_source": "t"
+        },
+        {
+          "start": 4.3,
+          "end": 4.5,
+          "text": "you",
+          "speaker": "Speaker 2",
+          "approx": false,
+          "confidence": 0.97,
+          "confidence_source": "t"
+        },
+        {
+          "start": 4.5,
+          "end": 4.9,
+          "text": "Ama",
+          "speaker": "Speaker 2",
+          "approx": false,
+          "confidence": 0.62,
+          "confidence_source": "t"
+        },
+        {
+          "start": 4.9,
+          "end": 5.0,
+          "text": ".",
+          "speaker": "Speaker 2",
+          "approx": false,
+          "confidence": null,
+          "confidence_source": null
+        }
+      ],
+      "approx": false,
+      "raw_text": null,
+      "vocab_swaps": []
+    },
+    {
+      "start": 9.0,
+      "end": 14.0,
+      "text": "a stretch without word timings",
+      "speaker": "Speaker 1",
+      "words": [],
+      "approx": true,
+      "raw_text": null,
+      "vocab_swaps": []
+    }
+  ],
+  "words": [
+    {
+      "start": 0.5,
+      "end": 0.8,
+      "text": "Good",
+      "speaker": "Speaker 1",
+      "approx": false,
+      "confidence": 0.98,
+      "confidence_source": "t"
+    },
+    {
+      "start": 0.8,
+      "end": 1.2,
+      "text": "morning",
+      "speaker": "Speaker 1",
+      "approx": false,
+      "confidence": 0.95,
+      "confidence_source": "t"
+    },
+    {
+      "start": 1.2,
+      "end": 1.3,
+      "text": ",",
+      "speaker": "Speaker 1",
+      "approx": false,
+      "confidence": null,
+      "confidence_source": null
+    },
+    {
+      "start": 1.4,
+      "end": 1.9,
+      "text": "welcome",
+      "speaker": "Speaker 1",
+      "approx": false,
+      "confidence": 0.9,
+      "confidence_source": "t"
+    },
+    {
+      "start": 1.9,
+      "end": 2.0,
+      "text": "to",
+      "speaker": "Speaker 1",
+      "approx": false,
+      "confidence": 0.99,
+      "confidence_source": "t"
+    },
+    {
+      "start": 2.0,
+      "end": 2.6,
+      "text": "Campsa",
+      "speaker": "Speaker 1",
+      "approx": false,
+      "confidence": 0.41,
+      "confidence_source": "t"
+    },
+    {
+      "start": 2.6,
+      "end": 2.7,
+      "text": ".",
+      "speaker": "Speaker 1",
+      "approx": false,
+      "confidence": null,
+      "confidence_source": null
+    },
+    {
+      "start": 4.0,
+      "end": 4.3,
+      "text": "Thank",
+      "speaker": "Speaker 2",
+      "approx": false,
+      "confidence": 0.97,
+      "confidence_source": "t"
+    },
+    {
+      "start": 4.3,
+      "end": 4.5,
+      "text": "you",
+      "speaker": "Speaker 2",
+      "approx": false,
+      "confidence": 0.97,
+      "confidence_source": "t"
+    },
+    {
+      "start": 4.5,
+      "end": 4.9,
+      "text": "Ama",
+      "speaker": "Speaker 2",
+      "approx": false,
+      "confidence": 0.62,
+      "confidence_source": "t"
+    },
+    {
+      "start": 4.9,
+      "end": 5.0,
+      "text": ".",
+      "speaker": "Speaker 2",
+      "approx": false,
+      "confidence": null,
+      "confidence_source": null
+    }
+  ],
+  "timings": {
+    "total": 1.0
+  },
+  "status": "ok",
+  "warnings": [
+    "1 stretch(es) may contain speech"
+  ],
+  "skipped": [
+    {
+      "start": 15.0,
+      "end": 18.0,
+      "seconds": 3.0
+    },
+    {
+      "start": 18.5,
+      "end": 19.8,
+      "seconds": 1.3
+    }
+  ],
+  "empty_chunks": [],
+  "text": "Good morning, welcome to Campsa. Thank you Ama. a stretch without word timings",
+  "raw_text": "Good morning, welcome to Campsa. Thank you Ama. a stretch without word timings"
+}

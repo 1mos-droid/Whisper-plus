@@ -327,3 +327,24 @@ def test_no_speech_recording_with_filled_gap_also_scores(tmp_path):
     s.export(["json", "txt"])
     for f in ("q.reviewed.json", "q.reviewed.txt"):
         assert score("hello there", load_hypothesis_text(tmp_path / f))["wer"] == 0.0
+
+
+def test_rename_speaker_applies_everywhere_and_can_be_undone(tmp_path):
+    p = make_transcript(tmp_path)
+    s = ReviewSession(p)
+    assert s.rename_speaker("Speaker 2", "  Ama   Owusu ") == {"Speaker 2": "Ama Owusu"}
+    r = s.reviewed()
+    assert {w.speaker for w in r.words} == {"Speaker 1", "Ama Owusu"}
+    assert any(seg.speaker == "Ama Owusu" for seg in r.segments)
+    assert ReviewSession(p).state()["speaker_names"] == {"Speaker 2": "Ama Owusu"}  # saved in the log
+    assert s.rename_speaker("Speaker 2", "") == {}
+    assert {w.speaker for w in s.reviewed().words} == {"Speaker 1", "Speaker 2"}
+
+
+def test_rename_speaker_refuses_unknown_labels_and_long_names(tmp_path):
+    s = ReviewSession(make_transcript(tmp_path))
+    with pytest.raises(ValueError, match="no speaker"):
+        s.rename_speaker("Speaker 9", "Kofi")
+    with pytest.raises(ValueError, match="too long"):
+        s.rename_speaker("Speaker 1", "x" * 81)
+    assert s.rename_speaker("Speaker 1", "Speaker 1") == {}  # naming it its own label is no name

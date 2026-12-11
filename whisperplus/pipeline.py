@@ -30,6 +30,13 @@ from .segment import build_segments, stitch
 from .types import Transcript
 
 
+# Progress stages, in order, with where each starts on a 0..1 bar for the
+# whole file. Recognition gets most of the bar: it's most of the time.
+STAGES = ("normalise", "vad", "chunk", "asr", "speakers", "segment", "cleanup", "outputs")
+STAGE_START = {"normalise": 0.0, "vad": 0.04, "chunk": 0.12, "asr": 0.14, "speakers": 0.86,
+               "segment": 0.92, "cleanup": 0.95, "outputs": 0.97}
+
+
 @dataclass
 class Config:
     model: str = "parakeet-onnx"
@@ -156,19 +163,52 @@ class Transcriber:
             from .cleanup import load_llm
             self.llm = load_llm(cfg.cleanup_backend, cfg.cleanup_model)
 
-    def transcribe(self, path: str | Path, log=print) -> Transcript:
+    def transcribe(self, path: str | Path, log=print, progress=None) -> Transcript:
+        """Transcribe one file.
+
+        progress, if given, is called as progress(stage, fraction, detail) with
+        stage one of STAGES and fraction 0..1 for the whole file. It only
+        reports; it never changes what the model hears (see _asr_in_groups).
+        """
         if self.cfg.work_dir:
             Path(self.cfg.work_dir).mkdir(parents=True, exist_ok=True)
         job_dir = Path(tempfile.mkdtemp(prefix="wp_job_", dir=self.cfg.work_dir))
         try:
-            return self._transcribe(Path(path), job_dir, log)
+            return self._transcribe(Path(path), job_dir, log, progress)
         finally:
             if not self.cfg.keep_temp:
                 shutil.rmtree(job_dir, ignore_errors=True)
 
-    def _transcribe(self, path: Path, job_dir: Path, log) -> Transcript:
+    def _asr_in_groups(self, chunks, report):
+        """Run the backend over the chunks, reporting progress between groups.
+
+        Each group is a whole multiple of the backend's own batch size (its
+        batch_size attribute, else the configured one), and every backend
+        batches its input in order, so every chunk keeps the same batch
+        partner it would have had in one call (the empty-chunk fixture shows
+        partners can change the result). Without a reporter: one call.
+        """
+        cfg = self.cfg
+        prompt = ", ".join(cfg.vocab) if cfg.vocab else None
+        if report is None:
+            return self.backend.transcribe(chunks, language=cfg.language, prompt=prompt)
+        unit = max(int(getattr(self.backend, "batch_size", None) or cfg.batch_size), 1)
+        group = unit * max(1, 4 // unit)  # about 4 chunks (2 min of audio) per report
+        results = []
+        for i in range(0, len(chunks), group):
+            results += self.backend.transcribe(chunks[i:i + group], language=cfg.language, prompt=prompt)
+            report(min(len(results), len(chunks)), len(chunks))
+        return results
+
+    def _transcribe(self, path: Path, job_dir: Path, log, progress=None) -> Transcript:
         cfg, t, warnings = self.cfg, {}, []
         clock = time.perf_counter
+
+        def stage(name, frac, detail=""):
+            if progress is not None:
+                progress(name, round(min(max(frac, 0.0), 1.0), 4), detail)
+
+        stage("normalise", 0.0, f"Converting {path.name}")
 
         s = clock()
         wav = audio_mod.normalise(path, job_dir)               # 1
@@ -176,6 +216,7 @@ class Transcriber:
         duration = len(audio) / audio_mod.SAMPLE_RATE
         t["normalise"] = clock() - s
         log(f"[1/8] normalised {path.name}: {duration / 60:.1f} min")
+        stage("vad", STAGE_START["vad"], f"Listening for speech in {duration / 60:.1f} min of audio")
 
         s = clock()
         from .vad import detect_speech
@@ -186,6 +227,7 @@ class Transcriber:
         log(f"[2/8] VAD found {speech_s / 60:.1f} min of speech in {len(speech)} regions")
 
         chunks = cut(audio, plan_chunks(speech, max_len=cfg.max_chunk_s))  # 3
+        stage("chunk", STAGE_START["chunk"], f"{len(chunks)} chunks from {len(speech)} speech regions")
 
         # What did the model NOT hear that might be speech? (doesn't change input)
         skipped = []
@@ -225,9 +267,13 @@ class Transcriber:
 
         try:
             s = clock()
-            results = self.backend.transcribe(                 # 4
-                chunks, language=cfg.language,
-                prompt=", ".join(cfg.vocab) if cfg.vocab else None)
+            a0, a1 = STAGE_START["asr"], STAGE_START["speakers"]
+            stage("asr", a0, f"Recognising 0 of {len(chunks)} chunks")
+            report = None
+            if progress is not None:
+                def report(done, total):
+                    stage("asr", a0 + (a1 - a0) * done / total, f"Recognising {done} of {total} chunks")
+            results = self._asr_in_groups(chunks, report)       # 4
             t["asr"] = clock() - s
             log(f"[4/8] ASR ({cfg.model}) took {t['asr']:.1f}s")
             # Log chunks the model processed but returned no text for. Kept
@@ -245,6 +291,7 @@ class Transcriber:
 
         turns = []
         if diar_future is not None:
+            stage("speakers", STAGE_START["speakers"], "Working out who spoke when")
             s = clock()
             try:
                 turns, t_diar = diar_future.result()
@@ -256,6 +303,7 @@ class Transcriber:
                 log(f"[!] diarization failed ({e}); continuing without speaker labels")
         pool.shutdown(wait=False)
 
+        stage("segment", STAGE_START["segment"], "Stitching words into sentences")
         if turns:                                              # 6
             assign_speakers(words, turns)
         segments = build_segments(words, coarse)
@@ -274,6 +322,7 @@ class Transcriber:
             fix_case(segments, words, cfg.vocab)
 
         if self.llm is not None:                               # 7
+            stage("cleanup", STAGE_START["cleanup"], "Tidying punctuation and capitals")
             from .cleanup import clean_segments
             s = clock()
             try:
