@@ -63,8 +63,15 @@ export function Editor({ job }: { job: Job }) {
   const [busy, setBusy] = useState(false);
   const [follow, setFollow] = useState(true);
   const [conf, setConf] = useState(false);
-  const [findOpen, setFindOpen] = useState(false);
-  const [query, setQuery] = useState("");
+  // a link from search (?t=<seconds>&q=<words>) opens at that moment with find on
+  const [opening] = useState(() => {
+    const p = new URLSearchParams(typeof window === "undefined" ? "" : window.location.search);
+    const t = Number(p.get("t"));
+    return { t: p.get("t") !== null && Number.isFinite(t) && t >= 0 ? t : null, q: p.get("q")?.trim() ?? "" };
+  });
+  const openedAt = opening.t;
+  const [findOpen, setFindOpen] = useState(opening.q !== "");
+  const [query, setQuery] = useState(opening.q);
   const [hit, setHit] = useState(0);
   const [activeLocal, setActiveLocal] = useState(0);
   const [exporting, setExporting] = useState(false);
@@ -394,6 +401,24 @@ export function Editor({ job }: { job: Job }) {
     wordEls.current[a]?.scrollIntoView({ block: "center", behavior: "smooth" });
     player.seek(state.words[a].start);
   };
+
+  // ------------------------------------------------------------ opened from a search
+  // /t/<id>?t=<seconds>&q=<words>: start at that moment, with the words found.
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!state || opened.current || openedAt === null) return;
+    opened.current = true;
+    player.seek(Math.min(openedAt, state.duration));
+    const i = Math.max(wordAt(starts, openedAt + 0.05), 0);
+    setTimeout(() => wordEls.current[i]?.scrollIntoView({ block: "center" }), 80);
+  }, [state, starts, player, openedAt]);
+  // point "1 of N" at the match the search result was about (once)
+  const [hitPlaced, setHitPlaced] = useState(false);
+  if (!hitPlaced && openedAt !== null && state && matches.length) {
+    setHitPlaced(true);
+    const n = matches.findIndex(([a]) => state.words[a].start >= openedAt - 0.05);
+    if (n > 0) setHit(n);
+  }
 
   // ------------------------------------------------------------ keyboard
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => {});
