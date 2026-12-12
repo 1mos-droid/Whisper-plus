@@ -46,7 +46,8 @@ The app has no login. To use it from another device on your network, run `npx ne
 - **Insights.** Speaking pace, speed against real time, where the processing time went, confidence, warnings from the pipeline, and how long the review itself has taken.
 - **Exports.** The model's original `.txt/.srt/.vtt/.json`, or corrected versions with your fixes and speaker names. The original transcript is never changed.
 - **Glossaries.** Lists of names and terms to boost during recognition and spell exactly; grow them from the transcript desk as you correct.
-- **Library and System.** Search and filter everything transcribed; health checks, installed models and engine state.
+- **Check next (N).** Walks you through every doubtful word and skipped stretch in time order. Each one plays with its context; type the fix, press "Looks right" to keep it as heard, or skip. Words you confirm get a green underline and stay confirmed on this device, and the button counts what is left.
+- **Library and System.** Search everything transcribed, by title and by what was said: the library search also finds the moment in every recording where your words were spoken, your own fixes included, under the speaker's name. Click a result to open the transcript at that moment with the words highlighted. Health checks, installed models and engine state.
 
 ## How it works
 
