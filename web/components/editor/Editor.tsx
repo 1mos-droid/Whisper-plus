@@ -9,6 +9,7 @@ import {
   Crosshair,
   Download,
   FileCheck2,
+  ListChecks,
   Pause,
   Play,
   RefreshCw,
@@ -20,6 +21,7 @@ import {
 import { api, fileUrl, type Activity } from "@/lib/api";
 import { clock, duration as dur, relative, speakerSlot, speakerVar } from "@/lib/format";
 import { useGlossaries, useSystem } from "@/lib/hooks";
+import { buildChecklist, confirmedKey, loadConfirmed, nextItem, saveConfirmed, type CheckItem } from "@/lib/check";
 import { useToast } from "@/lib/live";
 import type { Correction, Job, Peaks, ReviewState, Settings, Target } from "@/lib/types";
 import { Recipe } from "../Recipe";
@@ -78,6 +80,10 @@ export function Editor({ job }: { job: Job }) {
   const [exported, setExported] = useState<string[] | null>(null);
   const [redo, setRedo] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // "Check next": walking through doubtful words and skipped stretches
+  const [walking, setWalking] = useState(false);
+  const ckey = confirmedKey(job.id, job.finished_at);
+  const [confirmed, setConfirmed] = useState<Set<number>>(() => loadConfirmed(ckey));
 
   const player = usePlayer(job.has_audio ? `/api/jobs/${job.id}/audio` : null);
   const wordEls = useRef<(HTMLSpanElement | null)[]>([]);
@@ -214,6 +220,13 @@ export function Editor({ job }: { job: Job }) {
     }
   }, [sel, state]);
 
+  // words you said are right stop looking doubtful
+  useEffect(() => {
+    const els = wordEls.current;
+    els.forEach((el) => el?.classList.remove("ok"));
+    confirmed.forEach((i) => els[i]?.classList.add("ok"));
+  }, [confirmed, state]);
+
   // ------------------------------------------------------------ selecting
   const playSel = useCallback(
     (s: Selection) => {
@@ -294,7 +307,65 @@ export function Editor({ job }: { job: Job }) {
   const close = useCallback(() => {
     setSel(null);
     setExtending(false);
+    setWalking(false);
   }, []);
+
+  // ------------------------------------------------------------ check next
+  const checklist = useMemo(() => (state ? buildChecklist(state, confirmed) : []), [state, confirmed]);
+
+  /** When a selection starts, so "next" means after it. */
+  const selTime = (s: Selection): number => {
+    if (!state) return 0;
+    if (s.kind === "words") return state.words[s.start!]?.start ?? 0;
+    if (s.kind === "segment") return state.segments[s.index!]?.start ?? 0;
+    return state.skipped[s.index!]?.start ?? 0;
+  };
+
+  /** Open the first item to check after `after` seconds, and play it. */
+  const goCheck = (items: CheckItem[], after: number) => {
+    const it = nextItem(items, after);
+    if (!it || !state) {
+      close();
+      toast(state?.words.length ? "Everything flagged has been checked" : "Nothing to check", "ok");
+      return;
+    }
+    const s: Selection = it.kind === "words" ? { kind: "words", start: it.start, end: it.end } : { kind: "gap", index: it.index };
+    if (it.kind === "words") anchor.current = it.start;
+    setExtending(false);
+    setSel(s);
+    setWalking(true);
+    setConf(true);
+    playSel(s);
+    const el =
+      it.kind === "words"
+        ? wordEls.current[it.start]
+        : (body.current?.querySelector(`[data-gap="${it.index}"]`) as HTMLElement | null);
+    el?.scrollIntoView({ block: "center", behavior: "smooth" });
+  };
+  const checkNext = () => goCheck(checklist, sel ? selTime(sel) : player.now() - 0.05);
+
+  /** "Looks right": the words stay as they are and leave the list. */
+  const confirmSel = () => {
+    if (!sel || sel.kind !== "words" || !state) return;
+    const at = selTime(sel);
+    const next = new Set(confirmed);
+    for (let i = sel.start!; i <= sel.end!; i++) next.add(i);
+    setConfirmed(next);
+    saveConfirmed(ckey, next);
+    const marked = [...next].filter((i) => !confirmed.has(i));
+    toast("Marked as right", "ok", {
+      label: "Undo",
+      run: () =>
+        setConfirmed((cur) => {
+          const back = new Set(cur);
+          marked.forEach((i) => back.delete(i));
+          saveConfirmed(ckey, back);
+          return back;
+        }),
+    });
+    if (walking) goCheck(buildChecklist(state, next), at);
+    else close();
+  };
 
   // ------------------------------------------------------------ saving
   const target = (s: Selection): Target =>
@@ -303,11 +374,21 @@ export function Editor({ job }: { job: Job }) {
   const glossaryName = state?.glossary ?? null;
   const save = async (text: string, gloss: boolean, nothing = false) => {
     if (!sel || !state) return;
+    // saving the words exactly as the model wrote them changes nothing:
+    // treat it as "Looks right" instead of logging an empty correction
+    const same = (a: string) => a.split(/\s+/).filter(Boolean).join(" ");
+    if (!nothing && !gloss && !sel.fixId && sel.kind === "words") {
+      const heardNow = state.words.slice(sel.start!, sel.end! + 1).map((w) => w.text.trim()).join(" ").replace(/ ([,.?!;:%])/g, "$1");
+      if (same(text) === same(heardNow)) return confirmSel();
+    }
+    const wasWalking = walking;
+    const at = selTime(sel);
     setBusy(true);
     try {
       const r = await api.correct(job.id, target(sel), nothing ? "" : text.trim(), gloss && !nothing, takeActivity());
       applyState(r.state);
-      close();
+      if (wasWalking) goCheck(buildChecklist(r.state, confirmed), at);
+      else close();
       const undo = { label: "Undo", run: () => revert(r.correction.id) };
       if (r.replaced) toast("Replaced the earlier correction", "ok", undo);
       else if (r.correction.added_to_glossary) toast(`Saved, and added to ${glossaryName}`, "ok", undo);
@@ -466,6 +547,11 @@ export function Editor({ job }: { job: Job }) {
       case "c":
       case "C":
         setConf((c) => !c);
+        break;
+      case "n":
+      case "N":
+        e.preventDefault();
+        checkNext();
         break;
       case "e":
       case "E": {
@@ -648,6 +734,13 @@ export function Editor({ job }: { job: Job }) {
               label={doubtful ? `Doubtful words (${doubtful})` : "Doubtful words"}
               k="C"
             />
+            <Toggle
+              on={walking}
+              onClick={checkNext}
+              icon={<ListChecks size={13} />}
+              label={checklist.length ? `Check next (${checklist.length} left)` : "All checked"}
+              k="N"
+            />
             <Toggle on={findOpen} onClick={() => setFindOpen((f) => !f)} icon={<Search size={13} />} label="Find" k="Ctrl F" />
             {player.error && <span className="ml-2 text-del">{player.error}</span>}
             <span className="ml-auto hidden text-faint md:inline">
@@ -746,6 +839,8 @@ export function Editor({ job }: { job: Job }) {
           onReplay={() => playSel(sel)}
           onRevert={sel.fixId ? () => revert(sel.fixId!) : null}
           onPickGlossary={pickGlossary}
+          onConfirm={sel.kind === "words" && !sel.fixId ? confirmSel : null}
+          walk={walking ? { left: checklist.length, onSkip: () => goCheck(checklist, selTime(sel)) } : null}
           onClose={close}
           busy={busy}
         />

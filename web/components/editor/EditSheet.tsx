@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { BookPlus, Check, Play, Plus, RotateCcw, X } from "lucide-react";
+import { BookPlus, Check, CheckCheck, ListChecks, Play, Plus, RotateCcw, SkipForward, X } from "lucide-react";
 import { Button, Kbd } from "../ui";
 
 export interface Selection {
@@ -26,6 +26,10 @@ interface Props {
   onReplay: () => void;
   onRevert: (() => void) | null;
   onPickGlossary: (name: string) => void;
+  /** "Looks right": keep the words as they are (null when it doesn't apply) */
+  onConfirm: (() => void) | null;
+  /** set while walking through "Check next" */
+  walk: { left: number; onSkip: () => void } | null;
   onClose: () => void;
   busy: boolean;
 }
@@ -57,6 +61,11 @@ export function EditSheet(p: Props) {
     >
       <div className="mx-auto max-w-[1100px] px-4 pt-4 pb-5 sm:px-6">
         <div className="mb-3 flex flex-wrap items-baseline gap-x-2 text-[13.5px] text-muted">
+          {p.walk && (
+            <span className="mr-1 inline-flex items-center gap-1.5 self-center rounded-full bg-signal-soft px-2.5 py-0.5 text-[12px] font-medium text-signal">
+              <ListChecks size={12} /> Checking · {p.walk.left} left
+            </span>
+          )}
           {isGap ? (
             <span>
               The model never heard these {p.seconds?.toFixed(1)} seconds. Type what was said, or mark that nothing was.
@@ -97,6 +106,16 @@ export function EditSheet(p: Props) {
           {isGap && (
             <Button size="lg" onClick={p.onNothing} disabled={p.busy}>
               Nothing said here
+            </Button>
+          )}
+          {p.onConfirm && (
+            <Button size="lg" onClick={p.onConfirm} disabled={p.busy} title="The words are right as they are (Enter without changes)">
+              <CheckCheck size={17} /> Looks right
+            </Button>
+          )}
+          {p.walk && (
+            <Button size="lg" variant="ghost" onClick={p.walk.onSkip} disabled={p.busy} title="Leave this one for later">
+              <SkipForward size={16} /> Skip
             </Button>
           )}
         </form>

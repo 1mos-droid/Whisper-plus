@@ -18,6 +18,7 @@ const GROUPS: { title: string; keys: [React.ReactNode, string][] }[] = [
     keys: [
       ["Click a word", "Hear it, with 1.5 s either side"],
       [<><Kbd>Shift</Kbd> + click</>, "Select a phrase"],
+      [<Kbd key="n">N</Kbd>, "Check next: the next doubtful word or skipped stretch"],
       [<Kbd key="e">E</Kbd>, "Correct the word being played"],
       [<Kbd key="enter">Enter</Kbd>, "Save the correction"],
       [<Kbd key="esc">Esc</Kbd>, "Close the editor"],
