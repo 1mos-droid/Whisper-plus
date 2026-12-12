@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { Search } from "lucide-react";
 import { JobCard } from "@/components/JobCard";
+import { SpokenResults } from "@/components/SpokenResults";
 import { Segmented } from "@/components/ui";
 import { duration, plural } from "@/lib/format";
 import { useLive } from "@/lib/live";
@@ -77,7 +78,7 @@ export default function Library() {
           <input
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Search titles, file names and opening lines"
+            placeholder="Search titles, and everything that was said"
             aria-label="Search the library"
             className="h-10 w-full rounded-xl border border-line bg-sheet pr-3 pl-10 text-sm focus:border-ink focus:outline-none"
           />
@@ -108,6 +109,11 @@ export default function Library() {
         </label>
       </div>
 
+      <SpokenResults query={q} />
+
+      {q.trim() && shown.length > 0 && (
+        <h2 className="mt-10 text-[12.5px] font-semibold tracking-[0.14em] text-muted uppercase">Matching recordings</h2>
+      )}
       {shown.length ? (
         <div className="mt-6 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {shown.map((j, i) => (
@@ -117,7 +123,7 @@ export default function Library() {
       ) : (
         <div className="mt-16 text-center">
           <p className="font-display text-3xl">
-            {!loaded ? "Loading…" : list.length ? "Nothing matches" : "The library is empty"}
+            {!loaded ? "Loading…" : list.length ? (q.trim() ? "No titles match" : "Nothing matches") : "The library is empty"}
           </p>
           <p className="mt-2 text-muted">
             {list.length ? (

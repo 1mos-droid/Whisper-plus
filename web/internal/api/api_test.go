@@ -44,6 +44,7 @@ func testServer(t *testing.T) (*httptest.Server, *store.Store) {
 	mux.HandleFunc("/api/events", Events)
 	mux.HandleFunc("/api/glossaries", Glossaries)
 	mux.HandleFunc("/api/glossaries/{name}", GlossaryItem)
+	mux.HandleFunc("/api/search", Search)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv, st

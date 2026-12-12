@@ -1,4 +1,4 @@
-import type { Correction, Glossary, Job, ReviewState, Settings, SystemInfo, Target, Timing } from "./types";
+import type { Correction, Glossary, Job, ReviewState, SearchResult, Settings, SystemInfo, Target, Timing } from "./types";
 
 export class ApiError extends Error {
   status: number;
@@ -50,6 +50,9 @@ export const api = {
   cancel: (id: string) => request<Job>(`/api/jobs/${id}/cancel`, json("POST")),
   retry: (id: string, settings?: Settings) =>
     request<Job>(`/api/jobs/${id}/retry`, json("POST", settings ? { settings } : {})),
+
+  /** Every finished transcript (and your corrections), for the words in q. */
+  search: (q: string, signal?: AbortSignal) => request<SearchResult>(`/api/search?q=${encodeURIComponent(q)}`, { signal }),
 
   system: (refresh = false) => request<SystemInfo>(`/api/system${refresh ? "?refresh=1" : ""}`),
 

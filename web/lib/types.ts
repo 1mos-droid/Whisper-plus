@@ -209,3 +209,25 @@ export interface Peaks {
   per_second: number;
   peaks: number[];
 }
+
+// ------------------------------------------------------------------ search
+
+/** One place a search was found: a sentence, or a correction you typed. */
+export interface SearchHit {
+  job_id: string;
+  title: string;
+  start: number;
+  speaker?: string;
+  text: string;
+  /** [start, end) character offsets into text to highlight */
+  marks: [number, number][];
+  fix?: boolean;
+  original?: string;
+}
+
+export interface SearchResult {
+  query: string;
+  hits: SearchHit[];
+  searched: number;
+  truncated: boolean;
+}
