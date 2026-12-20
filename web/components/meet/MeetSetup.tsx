@@ -405,8 +405,11 @@ function NotesLine({ notes, onSetup }: { notes: NoteSettings | null; onSetup: ()
   if (notes.ready) {
     return (
       <p className="mt-4 flex flex-wrap items-center gap-1.5 border-t border-line pt-4 text-[12.5px] text-muted">
-        <Sparkles size={13} className="text-signal" /> Notes by <span className="font-medium text-ink-2">{notes.model}</span>
-        {notes.provider === "groq" ? " on Groq" : notes.provider === "ollama" ? " on this computer" : ""}.
+        <Sparkles size={13} className="text-signal" />
+        <span>
+          Notes by <span className="font-medium text-ink-2">{notes.model}</span>
+          {notes.provider === "groq" ? " on Groq." : notes.provider === "ollama" ? " on this computer." : "."}
+        </span>
         <button type="button" onClick={onSetup} className="font-medium text-ink-2 underline-offset-2 hover:underline">
           Change
         </button>

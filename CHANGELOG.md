@@ -4,9 +4,10 @@ All notable changes to whisper-plus. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
-Transcription text is unchanged from v0.2.1, which stays the baseline for the pilot. This adds the foundations for the review screen, and scoring fixes.
+Transcription text is unchanged from v0.2.1, which stays the baseline for the pilot, except where the model returned nothing for a stretch of speech (see Fixed): that stretch is now read again on its own. This adds the foundations for the review screen, and scoring fixes.
 
 ### Fixed
+- **Sentences skipped inside a long chunk.** Parakeet sometimes returns no words for a short sentence in the middle of a 30-second chunk, such as a different voice between two others, though the same audio on its own reads fine. The pipeline now finds speech regions with no words and reads each one again on its own; the recovered words get speaker labels like the rest. Found in the meeting demo, where a full run dropped one of six sentences.
 - **Speech detection on PyTorch 2.16.** PyTorch removed `torch.jit.load`, which Silero VAD's TorchScript model needs, so a fresh install failed at the speech detection stage. Silero now runs through its ONNX model with `onnxruntime` (a new dependency), with the same results; the TorchScript model is still used if `onnxruntime` is missing.
 
 ### Added

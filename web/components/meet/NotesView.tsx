@@ -331,21 +331,29 @@ export function NotesView({ meeting, patch }: { meeting: MeetingDetail; patch: (
     document.title = `${meeting.title} · whisper+`;
   }, [meeting.title]);
 
+  // the full transcript (speaker labels) replaces the live one once it's ready
+  const jobDone = meeting.job?.status === "done";
+  useEffect(() => {
+    if (!jobDone || meeting.full_segments) return;
+    meetApi.get(meeting.id).then((d) => d.full_segments && patch({ full_segments: d.full_segments }), () => {});
+  }, [jobDone, meeting.full_segments, meeting.id, patch]);
+  const segments = meeting.full_segments?.length ? meeting.full_segments : meeting.segments;
+
   const speakers = useMemo(() => {
-    const out = [...meeting.channel_labels];
-    for (const s of meeting.segments) if (s.speaker && !out.includes(s.speaker)) out.push(s.speaker);
+    const out = meeting.full_segments?.length ? [] : [...meeting.channel_labels];
+    for (const s of segments) if (s.speaker && !out.includes(s.speaker)) out.push(s.speaker);
     return out;
-  }, [meeting.channel_labels, meeting.segments]);
+  }, [meeting.channel_labels, meeting.full_segments, segments]);
 
   const activeId = useMemo(() => {
     if (!audio.playing && audio.time === 0) return null;
     let id: number | null = null;
-    for (const s of meeting.segments) {
+    for (const s of segments) {
       if (s.start <= audio.time + 0.05) id = s.id;
       else break;
     }
     return id;
-  }, [audio.time, audio.playing, meeting.segments]);
+  }, [audio.time, audio.playing, segments]);
 
   const rewrite = async () => {
     try {
@@ -523,7 +531,7 @@ export function NotesView({ meeting, patch }: { meeting: MeetingDetail; patch: (
           )}
           <Transcript
             className="min-h-[300px] flex-1"
-            segments={meeting.segments}
+            segments={segments}
             notes={meeting.notes}
             live={false}
             speakers={speakers}

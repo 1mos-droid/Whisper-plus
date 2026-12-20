@@ -78,6 +78,26 @@ The app's **Meetings** page takes notes while people talk. Pick where the meetin
 
 Text appears as people speak: a grey line that sharpens while someone talks, then final text about a second after they pause. You can mark a moment (M) or type your own notes (N) as you go. When you end the meeting you get a summary, decisions, action items with who and when, key points, open questions and topics, each linked to the moment it was said. A minute or two later the whole recording is transcribed again with speaker labels, and the notes are rewritten from that.
 
+### See it
+
+![A meeting from the start screen to the finished notes, played at twice the speed](docs/demo/meeting-demo.gif)
+
+The clip above runs at twice the speed. [Watch it at normal speed (MP4, about 70 s)](docs/demo/meeting-demo.mp4).
+
+| | |
+| --- | --- |
+| ![Start screen](docs/demo/01-start.png) **Start:** pick *In the room* or *Online call*, then press Start. | ![Recording, a grey line still being heard](docs/demo/02-live.png) **Live:** final text, and a grey line still being heard. |
+| ![Transcript with a mark and a typed note](docs/demo/03-live-transcript.png) **During the meeting:** a marked moment (M) and a typed note (N) sit in the transcript. | ![Writing the notes](docs/demo/04-writing.png) **End:** the notes are written from the transcript. |
+| ![Notes and transcript](docs/demo/05-notes.png) **Notes:** summary, action items, decisions, key points, open questions and topics. | ![Playing from a time](docs/demo/06-playing.png) **Jump:** a time on any note plays that moment. |
+| ![Speaker labels after the full run](docs/demo/07-notes-final.png) **A minute later:** the full run adds speaker labels. | ![Dark theme](docs/demo/08-notes-dark.png) **Dark theme.** |
+| ![Notes settings](docs/demo/09-settings.png) **System page:** choose who writes the notes. | ![On a phone](docs/demo/10-phone.png) **Phone width.** |
+
+**What is real and what was staged.** Every picture and the video are the app itself, running in Chrome on GitHub's servers, recorded by [`.github/workflows/demo.yml`](.github/workflows/demo.yml) and [`web/demo/record.mjs`](web/demo/record.mjs). These parts are real: the pages, the browser's microphone capture and upload, the live transcription by Parakeet, the after-meeting run with speaker labels, and the times on every note. These parts were staged:
+
+- The "microphone" is a sound file of six sentences read by computer voices (flite), so the voices sound robotic. Mistakes like "shadis" for "cedis" are left as the model heard them.
+- The notes in these pictures were written by hand for the demo ([`web/demo/stand_in_notes.py`](web/demo/stand_in_notes.py)), not by a model, because the workflow has no Groq key. Only their times come from the real transcript. To record it with notes from `gpt-oss-120b`, add a `GROQ_API_KEY` repository secret and run the **demo** workflow from the Actions tab.
+- *Online call* mode isn't shown: a test browser has no call to share.
+
 The recording and the transcript stay on your computer. The notes are written by a model you choose on the **System** page:
 
 | Choice | What it costs | What leaves your computer |

@@ -292,6 +292,12 @@ func TestMeetingEndToEnd(t *testing.T) {
 	if b, _ := os.ReadFile(st.SourcePath(j)); len(b) != 44+int(off) {
 		t.Errorf("job source is %d bytes", len(b))
 	}
+	// until that run is done, the page keeps the live transcript
+	if j.Status != store.StatusDone {
+		if _, err := FullSegments(st, got.JobID); err == nil {
+			t.Error("full segments from an unfinished job")
+		}
+	}
 }
 
 func TestNotesWithoutAModelSayWhy(t *testing.T) {

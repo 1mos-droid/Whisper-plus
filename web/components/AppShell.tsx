@@ -127,7 +127,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <Link href="/" aria-label="whisper+ home" className="text-ink">
             <Logo />
           </Link>
-          <nav aria-label="Main" className="flex min-w-0 items-center gap-0.5">
+          <nav aria-label="Main" className="flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]">
             {NAV.map((n) => (
               <Link
                 key={n.href}
@@ -142,7 +142,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </Link>
             ))}
           </nav>
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex shrink-0 items-center gap-2">
             <EngineBadge />
             <button
               onClick={() => setHelp(true)}
