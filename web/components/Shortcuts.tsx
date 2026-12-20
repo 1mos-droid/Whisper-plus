@@ -27,6 +27,14 @@ const GROUPS: { title: string; keys: [React.ReactNode, string][] }[] = [
     ],
   },
   {
+    title: "In a meeting",
+    keys: [
+      [<Kbd key="m">M</Kbd>, "Mark this moment as important"],
+      [<Kbd key="n">N</Kbd>, "Write a note"],
+      [<Kbd key="p">P</Kbd>, "Pause or resume recording"],
+    ],
+  },
+  {
     title: "Anywhere",
     keys: [[<Kbd key="q">?</Kbd>, "This list"]],
   },
@@ -37,7 +45,7 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
     <Dialog open={open} onClose={onClose} title="Keyboard shortcuts">
       <div className="grid gap-6 sm:grid-cols-2">
         {GROUPS.map((g) => (
-          <section key={g.title} className={g.title === "Anywhere" ? "sm:col-span-2" : ""}>
+          <section key={g.title}>
             <h3 className="mb-2 text-[12px] font-semibold tracking-wider text-muted uppercase">{g.title}</h3>
             <dl className="space-y-2">
               {g.keys.map(([k, v], i) => (
