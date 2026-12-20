@@ -1,0 +1,92 @@
+# Records the meeting-mode demo shown in the README: the real app in Chrome,
+# with a file of synthetic voices played in as the microphone (see
+# web/demo/record.mjs for what is real and what is not). The screenshots
+# and video are uploaded as the "meeting-demo" artifact.
+#
+# Runs on demand (Actions tab -> demo -> Run workflow) and when the demo
+# itself changes. If the repository has a GROQ_API_KEY secret, the notes are
+# written by Groq's gpt-oss-120b; otherwise by a stand-in with fixed text.
+name: demo
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "web/demo/**"
+      - ".github/workflows/demo.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      WHISPERPLUS_CACHE: ${{ github.workspace }}/.model-cache
+      WHISPERPLUS_DATA: ${{ github.workspace }}/.demo-data
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: System packages (ffmpeg with flite voices)
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Install the pipeline
+        run: |
+          python -m pip install --upgrade pip
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -e .
+      - name: Cache models
+        uses: actions/cache@v4
+        with:
+          path: .model-cache
+          key: models-${{ hashFiles('whisperplus/downloads.py') }}
+      - name: Download models
+        run: python -c "from whisperplus.downloads import fetch; [fetch(n) for n in ('parakeet-v2-int8', 'pyannote-seg-3.0', 'titanet-small')]"
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: web/go.mod
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build the app
+        working-directory: web
+        run: npm ci && npm run build
+      - name: Chrome for the recording
+        working-directory: web/demo
+        run: |
+          npm init -y > /dev/null
+          npm install --no-save --no-audit --no-fund playwright@1
+          npx playwright install --with-deps chromium
+      - name: Record
+        working-directory: web/demo
+        run: |
+          ./make_meeting.sh meeting.wav
+          python stand_in_notes.py 8765 &
+          (cd .. && WHISPERPLUS_PYTHON=python npm start > ../demo-server.log 2>&1 &)
+          for i in $(seq 60); do curl -sf http://127.0.0.1:3000/api/meetings > /dev/null && break; sleep 1; done
+          node record.mjs http://127.0.0.1:3000 meeting.wav out
+      - name: Make the video files
+        working-directory: web/demo/out
+        run: |
+          webm="$(ls video/*.webm | head -1)"
+          ffmpeg -loglevel error -y -i "$webm" -c:v libx264 -crf 26 -preset slow -pix_fmt yuv420p -movflags +faststart meeting-demo.mp4
+          # the README's animation: twice as fast, smaller, no sound
+          ffmpeg -loglevel error -y -i meeting-demo.mp4 -vf "setpts=0.5*PTS,fps=8,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=96[p];[b][p]paletteuse=dither=bayer:bayer_scale=4" meeting-demo.gif
+          rm -rf video
+          ls -la
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: meeting-demo
+          path: |
+            web/demo/out
+            web/demo-server.log
+            .demo-data/live.log
+          retention-days: 14
