@@ -201,6 +201,8 @@ type MeetingDetail struct {
 	LiveNotes meet.LiveNotes   `json:"live_notes"`
 	Summary   *llm.Summary     `json:"summary"`
 	Cursor    int64            `json:"cursor"` // where the event stream continues the transcript
+	// FullSegments: the full transcript with speaker labels, once its job is done.
+	FullSegments []meet.Segment `json:"full_segments,omitempty"`
 }
 
 func detail(st *store.Store, m *meet.Meeting) MeetingDetail {
@@ -215,6 +217,11 @@ func detail(st *store.Store, m *meet.Meeting) MeetingDetail {
 	}
 	if d.LiveNotes.Parts == nil {
 		d.LiveNotes.Parts = []meet.LivePart{}
+	}
+	if m.JobID != "" {
+		if full, err := meet.FullSegments(st, m.JobID); err == nil {
+			d.FullSegments = full
+		}
 	}
 	return d
 }

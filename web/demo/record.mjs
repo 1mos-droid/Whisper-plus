@@ -48,12 +48,7 @@ if (process.env.GROQ_API_KEY) {
     if (d.live?.state === "live") break;
     await sleep(500);
   }
-  await api(`/api/meetings/${m.id}/end`, json("POST", {}));
-  for (let i = 0; i < 120; i++) {
-    const d = await api(`/api/meetings/${m.id}`);
-    if (d.status === "done") break;
-    await sleep(500);
-  }
+  // delete it while live: no after-meeting run is queued, so the list stays clean
   await api(`/api/meetings/${m.id}`, { method: "DELETE" });
   console.log("speech model loaded");
 }
@@ -86,6 +81,8 @@ const mark = (what) => console.log(`${((Date.now() - t0) / 1000).toFixed(1)}s ${
 await page.goto(base + "/meet");
 await page.getByRole("button", { name: /Start recording/ }).waitFor();
 await page.locator("#meet-title").fill("");
+await page.locator("#meet-title").blur();
+await page.mouse.move(0, 0);
 await sleep(1500);
 await shot("01-start.png");
 
@@ -96,10 +93,12 @@ mark("recording");
 // a partial line (grey, still being heard) next to final text
 let gotPartial = false;
 for (let i = 0; i < 150 && !gotPartial; i++) {
-  const finals = await page.locator("[data-seg]").count();
-  const partial = await page.locator("p.italic").count();
-  if (finals >= 1 && partial >= 1) gotPartial = true;
-  else await sleep(200);
+  // a partial still being heard, not the leftover of the line just written
+  const finals = await page.locator("[data-seg]").allInnerTexts();
+  const partial = await page.locator("p.italic").allInnerTexts();
+  const last = (finals[finals.length - 1] || "").trim();
+  if (finals.length >= 1 && partial.some((t) => t.trim() && !last.endsWith(t.trim()))) gotPartial = true;
+  else await sleep(150);
 }
 await shot("02-live.png");
 mark(`live (partial seen: ${gotPartial})`);
@@ -162,6 +161,8 @@ await p2.screenshot({ path: join(out, "08-notes-dark.png") });
 await p2.evaluate(() => localStorage.setItem("wp-theme", "light"));
 await p2.goto(base + "/system");
 await p2.locator("#notes").waitFor();
+// show the Groq choice (not saved): that is what most people pick
+await p2.locator("#notes").getByRole("radio", { name: "Groq (free)" }).click();
 await sleep(1500);
 await p2.locator("#notes").screenshot({ path: join(out, "09-settings.png") });
 await still.close();

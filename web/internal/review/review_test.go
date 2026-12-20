@@ -281,8 +281,8 @@ print(json.dumps({"state": s.state(), "python_state": p.state(), "text": r.text,
 		GlossaryGo  string                     `json:"glossary_go"`
 		GlossaryPy  string                     `json:"glossary_py"`
 		Text        string                     `json:"text"`
-		Speakers []string                   `json:"speakers"`
-		Export   []string                   `json:"export"`
+		Speakers    []string                   `json:"speakers"`
+		Export      []string                   `json:"export"`
 	}
 	if err := json.Unmarshal(out, &got); err != nil {
 		t.Fatalf("bad python output %s: %v", out, err)

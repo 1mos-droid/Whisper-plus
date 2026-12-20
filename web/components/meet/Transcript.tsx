@@ -12,13 +12,16 @@ interface Turn {
   segments: Segment[];
 }
 
-/** Consecutive sentences by one speaker (or within a short pause) read as one paragraph. */
+/** One speaker's sentences that follow on closely read as one paragraph.
+ *  Without speaker labels (a room) a pause starts a new paragraph, so the
+ *  page still shows who-said-what in rhythm. */
 function toTurns(segments: Segment[]): Turn[] {
   const turns: Turn[] = [];
   for (const s of segments) {
     const last = turns[turns.length - 1];
     const prev = last?.segments[last.segments.length - 1];
-    if (last && last.speaker === s.speaker && prev && s.start - prev.end < 8 && last.segments.length < 8) {
+    const gap = s.speaker ? 8 : 0.9;
+    if (last && last.speaker === s.speaker && prev && s.start - prev.end < gap && last.segments.length < 8) {
       last.segments.push(s);
     } else {
       turns.push({ key: `t${s.id}`, speaker: s.speaker, start: s.start, segments: [s] });
@@ -135,7 +138,11 @@ export function Transcript({
   };
 
   const color = (who?: string) => speakerVar(who ? speakers.indexOf(who) % 8 : -1);
-  const hasText = segments.length > 0 || !!partial?.text;
+  // A partial that the last final sentence already covers is a leftover
+  // from a moment ago: don't show the same words twice.
+  const last = segments[segments.length - 1];
+  const showPartial = !!partial?.text && !(last && (partial.start ?? 0) < last.end - 0.05);
+  const hasText = segments.length > 0 || showPartial;
 
   return (
     <div className={`relative min-h-0 ${className}`}>
@@ -163,7 +170,7 @@ export function Transcript({
             />
           ),
         )}
-        {live && partial?.text && (
+        {live && showPartial && partial && (
           <div className="grid grid-cols-[52px_1fr] gap-x-3 py-2.5 sm:grid-cols-[64px_1fr]">
             <span className="pt-[5px] font-mono text-[12px] text-faint tabular">{clock(partial.start)}</span>
             <p className="font-read text-[18px] leading-[1.6] text-muted italic">

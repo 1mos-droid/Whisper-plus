@@ -570,6 +570,48 @@ func (r *Runner) maybeFullSummary(m *Meeting) {
 	r.background(id+":summary", func() { r.summarize(id, "full") })
 }
 
+// FullSegments is the full transcript of a meeting's job as meeting
+// segments, with the speaker names given in the transcript desk.
+func FullSegments(st *store.Store, jobID string) ([]Segment, error) {
+	j, err := st.Get(jobID)
+	if err != nil {
+		return nil, err
+	}
+	if j.Status != store.StatusDone {
+		return nil, errors.New("the full transcript isn't ready")
+	}
+	t, err := review.LoadTranscript(st.TranscriptPath(j))
+	if err != nil {
+		return nil, err
+	}
+	names := speakerNames(st, j)
+	out := make([]Segment, 0, len(t.Segments))
+	for i, s := range t.Segments {
+		who := ""
+		if s.Speaker != nil {
+			who = *s.Speaker
+			if n := names[who]; n != "" {
+				who = n
+			}
+		}
+		out = append(out, Segment{ID: i, Start: s.Start, End: s.End, Text: s.Text, Speaker: who, Approx: s.Approx})
+	}
+	return out, nil
+}
+
+func speakerNames(st *store.Store, j *store.Job) map[string]string {
+	names := map[string]string{}
+	if b, err := os.ReadFile(filepath.Join(st.OutDir(j.ID), j.Stem+".review.json")); err == nil {
+		var l struct {
+			SpeakerNames map[string]string `json:"speaker_names"`
+		}
+		if json.Unmarshal(b, &l) == nil && l.SpeakerNames != nil {
+			names = l.SpeakerNames
+		}
+	}
+	return names
+}
+
 // FullLines reads the full transcript of a meeting's job, with speaker names.
 func FullLines(st *store.Store, jobID string) ([]llm.Line, error) {
 	j, err := st.Get(jobID)

@@ -119,6 +119,8 @@ export interface MeetingDetail extends Meeting {
   live_notes: LiveNotes;
   summary: Notes | null;
   cursor: number;
+  /** The full transcript with speaker labels, once the after-meeting run is done. */
+  full_segments?: Segment[];
 }
 
 export interface NoteSettings {
