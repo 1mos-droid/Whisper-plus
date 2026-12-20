@@ -6,6 +6,8 @@
 # Runs on demand (Actions tab -> demo -> Run workflow) and when the demo
 # itself changes. If the repository has a GROQ_API_KEY secret, the notes are
 # written by Groq's gpt-oss-120b; otherwise by a stand-in with fixed text.
+# The results are committed to docs/demo/ on the branch that ran it (a push
+# made with the workflow's own token never starts another run).
 name: demo
 
 on:
@@ -16,7 +18,7 @@ on:
       - ".github/workflows/demo.yml"
 
 permissions:
-  contents: read
+  contents: write  # to commit docs/demo/ back to the branch
 
 jobs:
   record:
@@ -28,6 +30,8 @@ jobs:
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref || github.ref_name }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -81,6 +85,17 @@ jobs:
           ffmpeg -loglevel error -y -i meeting-demo.mp4 -vf "setpts=0.5*PTS,fps=8,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=96[p];[b][p]paletteuse=dither=bayer:bayer_scale=4" meeting-demo.gif
           rm -rf video
           ls -la
+      - name: Commit the recording to docs/demo
+        if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          mkdir -p docs/demo
+          cp web/demo/out/*.png web/demo/out/meeting-demo.mp4 web/demo/out/meeting-demo.gif docs/demo/
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/demo
+          if git diff --cached --quiet; then echo "no change"; exit 0; fi
+          git commit -m "Record the meeting-mode demo (screenshots and video)"
+          git push origin HEAD:${{ github.head_ref || github.ref_name }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
