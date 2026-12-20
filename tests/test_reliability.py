@@ -643,3 +643,16 @@ def test_example_spelling_list_loads():
     from whisperplus.evaluate import SpellingList
     sp = SpellingList(Path(__file__).parent.parent / "spelling.example.txt")
     assert sp.canon["recognizing"] == "recognising" and "were" not in sp.canon
+
+
+def test_speech_the_model_passed_over_is_found():
+    from whisperplus.pipeline import find_passed_over
+    from whisperplus.types import Segment, Word
+    speech = [(1.0, 4.0), (5.0, 8.0), (9.0, 9.3), (10.0, 12.0), (13.0, 15.0)]
+    words = [Word(start=1.2, end=1.6, text="one"), Word(start=10.5, end=10.9, text="two"),
+             Word(start=12.1, end=12.25, text="three")]  # ends just past its region: still counts
+    coarse = [Segment(start=12.8, end=15.2, text="untimed", approx=True)]
+    # (5, 8) has no words; (9, 9.3) is too short to bother; the rest are covered
+    assert find_passed_over(speech, words, coarse) == [(5.0, 8.0)]
+    assert find_passed_over([], words, coarse) == []
+    assert find_passed_over(speech, [], []) == [(1.0, 4.0), (5.0, 8.0), (10.0, 12.0), (13.0, 15.0)]

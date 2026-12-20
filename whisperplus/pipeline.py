@@ -14,6 +14,8 @@ Reliability rules (each one exists because a test caught the opposite):
 """
 from __future__ import annotations
 
+import bisect
+
 import math
 import shutil
 import tempfile
@@ -140,6 +142,28 @@ def find_empty_chunks(chunks, results) -> list[dict]:
     no text returned"). Doesn't claim they held speech."""
     return [{"start": round(c.start, 3), "end": round(c.end, 3), "seconds": round(c.end - c.start, 2)}
             for c, r in zip(chunks, results) if not (r.text or "").strip()]
+
+
+def find_passed_over(speech, words, coarse, min_len: float = 0.6, slack: float = 0.3) -> list[tuple[float, float]]:
+    """Speech regions the model returned no words for.
+
+    A model reading a long chunk can skip a short sentence inside it
+    (Parakeet does this with an unusual voice between two others), while the
+    same audio on its own reads fine. A region counts as passed over when it
+    is at least `min_len` long, no word's middle falls within `slack` of it,
+    and no coarse (untimed) segment covers it."""
+    mids = sorted((w.start + w.end) / 2 for w in words)
+    out = []
+    for a, b in speech:
+        if b - a < min_len:
+            continue
+        i = bisect.bisect_left(mids, a - slack)
+        if i < len(mids) and mids[i] <= b + slack:
+            continue
+        if any(c.start < b and c.end > a for c in coarse):
+            continue
+        out.append((a, b))
+    return out
 
 
 class Transcriber:
@@ -283,6 +307,19 @@ class Transcriber:
                 log(f"[i] audio processed, no text returned: {len(empty_chunks)} chunk(s) "
                     f"({sum(e['seconds'] for e in empty_chunks):.1f} s), logged in 'empty_chunks'")
             words, coarse = stitch(chunks, results)            # 5 (raises on a bad backend)
+            # read again, on its own, any stretch of speech the model passed over
+            # (only from chunks that held more than that stretch: alone, it
+            # would read the same again)
+            missed = [(a, b) for a, b in find_passed_over(speech, words, coarse)
+                      if any(c.start <= a + 0.05 and c.end >= b - 0.05 and (c.end - c.start) > (b - a) + 1.0
+                             for c in chunks)]
+            if missed:
+                again = cut(audio, missed)
+                more_words, more_coarse = stitch(again, self._asr_in_groups(again, None))
+                if more_words or more_coarse:
+                    words = sorted(words + more_words, key=lambda w: w.start)
+                    coarse = sorted(coarse + more_coarse, key=lambda c: c.start)
+                    log(f"[i] read {len(again)} passed-over stretch(es) of speech again on their own")
         except BaseException:
             pool.shutdown(wait=True, cancel_futures=True)
             raise
