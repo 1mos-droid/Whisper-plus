@@ -1,5 +1,6 @@
 "use client";
 
+import { NoteSettingsForm } from "@/components/meet/NoteSettings";
 import { Check, CircleDashed, Cpu, HardDrive, RefreshCw, X } from "lucide-react";
 import { Button, Pill, Spinner } from "@/components/ui";
 import { duration, relative } from "@/lib/format";
@@ -152,6 +153,15 @@ export default function SystemPage() {
                 </tbody>
               </table>
             </div>
+          </section>
+
+          <section id="notes" className="rounded-3xl border border-line bg-sheet p-6 shadow-card lg:col-span-3">
+            <h2 className="font-display text-[26px]">Meeting notes</h2>
+            <p className="mt-1 mb-5 max-w-2xl text-[13.5px] text-muted">
+              The model that writes each meeting&rsquo;s summary, decisions and action items. The recording and the
+              transcript always stay on this computer; only the transcript&rsquo;s text goes to the model you choose here.
+            </p>
+            <NoteSettingsForm />
           </section>
 
           {/* totals */}

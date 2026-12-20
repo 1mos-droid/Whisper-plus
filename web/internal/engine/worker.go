@@ -55,6 +55,12 @@ const stderrKeep = 16 << 10
 // whisperplus package sits in this folder or a parent (the repository
 // layout), it is put on PYTHONPATH, so an uninstalled checkout works too.
 func PythonCommand(args ...string) (string, []string, []string) {
+	return PythonModule("whisperplus.worker", args...)
+}
+
+// PythonModule is PythonCommand for any module of the package (for example
+// whisperplus.live, the live meeting transcriber).
+func PythonModule(module string, args ...string) (string, []string, []string) {
 	py := os.Getenv("WHISPERPLUS_PYTHON")
 	if py == "" {
 		py = "python3"
@@ -75,7 +81,7 @@ func PythonCommand(args ...string) (string, []string, []string) {
 		env = append(env, "PYTHONPATH="+pp)
 	}
 	env = append(env, "PYTHONUNBUFFERED=1", "PYTHONIOENCODING=utf-8")
-	return py, append([]string{"-m", "whisperplus.worker"}, args...), env
+	return py, append([]string{"-m", module}, args...), env
 }
 
 func findPackageRoot() string {
@@ -100,6 +106,12 @@ func StartWorker(ctx context.Context, logTo io.Writer) (*Process, error) {
 	if CommandHook != nil {
 		py, args, env = CommandHook()
 	}
+	return Start(ctx, logTo, py, args, env)
+}
+
+// Start launches any JSON-lines Python process (py args, with env) and waits
+// until it prints {"event": "ready"}.
+func Start(ctx context.Context, logTo io.Writer, py string, args, env []string) (*Process, error) {
 	cmd := exec.Command(py, args...)
 	cmd.Env = env
 	setProcAttrs(cmd)

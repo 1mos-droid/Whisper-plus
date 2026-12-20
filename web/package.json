@@ -8,7 +8,7 @@
     "start": "next start -H 127.0.0.1",
     "lint": "eslint",
     "typecheck": "next typegen && tsc --noEmit",
-    "test": "go test -race -count=1 ./internal/..."
+    "test": "go test -race -count=1 ./internal/... && node --test tests/*.test.mjs"
   },
   "dependencies": {
     "lucide-react": "^1.90.0",

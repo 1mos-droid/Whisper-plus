@@ -9,6 +9,7 @@ import { ShortcutsDialog } from "./Shortcuts";
 
 const NAV = [
   { href: "/", label: "Studio" },
+  { href: "/meet", label: "Meetings" },
   { href: "/library", label: "Library" },
   { href: "/glossaries", label: "Glossaries" },
   { href: "/system", label: "System" },
@@ -112,7 +113,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-  const active = (href: string) => (href === "/" ? path === "/" : path.startsWith(href) || (href === "/library" && path.startsWith("/t/")));
+  const active = (href: string) =>
+    href === "/"
+      ? path === "/"
+      : path.startsWith(href) || (href === "/library" && path.startsWith("/t/")) || (href === "/meet" && path.startsWith("/m/"));
   return (
     <div className="flex min-h-screen flex-col">
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-lg focus:bg-ink focus:px-3 focus:py-2 focus:text-paper">

@@ -15,6 +15,7 @@ dependencies = [
     "soundfile",
     "torch",
     "silero-vad>=5.1",
+    "onnxruntime",         # runs Silero VAD (PyTorch 2.16 dropped torch.jit.load)
     "jiwer>=3.0",
     "sherpa-onnx>=1.12",   # parakeet-onnx and token-free diarization
 ]

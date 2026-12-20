@@ -43,4 +43,4 @@ jobs:
       - name: Doctor
         run: whisperplus doctor
       - name: Real-model tests
-        run: pytest -q tests/test_models.py
+        run: pytest -q tests/test_models.py tests/test_live_models.py

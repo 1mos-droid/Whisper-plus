@@ -35,6 +35,11 @@ type Status struct {
 	Heartbeat  time.Time `json:"heartbeat"`
 }
 
+// Hold, when set, is asked before each job starts: while it says true the
+// queue waits. The meeting runner sets it, so a long transcription never
+// takes the CPU from a meeting that is being transcribed live.
+var Hold func(st *store.Store) bool
+
 var (
 	ensureMu sync.Mutex
 	started  = map[string]*Runner{}
@@ -160,6 +165,14 @@ func (r *Runner) loop() {
 				r.worker = nil
 				r.beat()
 			}
+			if time.Since(lastBeat) > 5*time.Second {
+				r.beat()
+				lastBeat = time.Now()
+			}
+			r.sleep(PollInterval)
+			continue
+		}
+		if Hold != nil && Hold(r.st) {
 			if time.Since(lastBeat) > 5*time.Second {
 				r.beat()
 				lastBeat = time.Now()

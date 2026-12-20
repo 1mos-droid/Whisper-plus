@@ -72,5 +72,7 @@ jobs:
         run: |
           npm run typecheck
           npm run lint
+      - name: Browser-side meeting code (worklet, uploader)
+        run: node --test tests/*.test.mjs
       - name: Build
         run: npm run build

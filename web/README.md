@@ -35,6 +35,10 @@ The first transcription downloads the default model (about 700 MB with speaker l
 | `WHISPERPLUS_PYTHON` | `python3` | The Python that has whisperplus installed (e.g. a virtualenv's `bin/python`) |
 | `WHISPERPLUS_ROOT` | found automatically | The repository root, if the app can't find `whisperplus/` above `web/` |
 | `WHISPERPLUS_MAX_UPLOAD_MB` | `4096` | Largest upload accepted |
+| `GROQ_API_KEY` | none | Meeting notes on Groq, if nothing is chosen on the System page |
+| `WHISPERPLUS_LLM_URL`, `WHISPERPLUS_LLM_MODEL`, `WHISPERPLUS_LLM_KEY` | none | Meeting notes from another server (an address with port 11434 is taken as Ollama) |
+
+Who writes meeting notes is normally set on the **System** page and saved in `WHISPERPLUS_DATA/settings.json` (readable only by you; the key is never sent back to the browser). The microphone only works on `http://127.0.0.1` or over https: browsers refuse it elsewhere.
 
 The app has no login. To use it from another device on your network, run `npx next start -H 0.0.0.0` only on a network you trust.
 
@@ -47,6 +51,7 @@ The app has no login. To use it from another device on your network, run `npx ne
 - **Exports.** The model's original `.txt/.srt/.vtt/.json`, or corrected versions with your fixes and speaker names. The original transcript is never changed.
 - **Glossaries.** Lists of names and terms to boost during recognition and spell exactly; grow them from the transcript desk as you correct.
 - **Check next (N).** Walks you through every doubtful word and skipped stretch in time order. Each one plays with its context; type the fix, press "Looks right" to keep it as heard, or skip. Words you confirm get a green underline and stay confirmed on this device, and the button counts what is left.
+- **Meetings.** Live notes for a meeting in the room (microphone) or an online call (the call's browser tab plus your microphone, as two channels: *You* and *Others*). Text appears while people talk; mark moments (M), type notes (N), pause (P). Audio is sent in half-second pieces with their byte offsets, so a dropped connection loses nothing: the page keeps the audio and sends it when the server is back. Ending the meeting writes the notes (summary, decisions, action items, key points, questions, topics, each with its time), queues a full pipeline run with speaker labels, then rewrites the notes from that. Copy the notes, or download them with the transcript (Markdown), the transcript alone, or the recording (WAV).
 - **Library and System.** Search everything transcribed, by title and by what was said: the library search also finds the moment in every recording where your words were spoken, your own fixes included, under the speaker's name. Click a result to open the transcript at that moment with the words highlighted. Health checks, installed models and engine state.
 
 ## How it works
@@ -64,12 +69,23 @@ browser ──HTTP/SSE──▶ Next.js ──▶ app/api/**/route.go ──▶ 
 - **A long-lived Python worker** keeps models loaded between recordings and reports progress as JSON lines. It is killed with its process group if the server dies, and exits after 15 idle minutes.
 - **Review in Go, with Python parity.** Corrections, undo, speaker names and review time are handled in Go (`internal/review`), writing the same `<name>.review.json` as `whisperplus review`. A test runs the same edits through both and compares the results, so the two never drift. Exports go through the Python code that already writes every format.
 - **Live updates** come over Server-Sent Events, so every open tab stays in step.
+- **Meetings** live in `WHISPERPLUS_DATA/meetings/<id>/`. The browser's AudioWorklet (`public/meet-capture.js`) resamples to 16 kHz and the page POSTs the samples with their offset; Go appends them to `audio.pcm`. A second long-lived Python process, `python -m whisperplus.live`, follows every live meeting's file: Silero VAD on each 32 ms frame, a partial re-read of the sentence being spoken about twice a second, and a final read with glossary boosting when the speaker pauses. It writes `live/segments.jsonl` and `live/partial.json`, and a restart resumes after the last final sentence. While a meeting is live, the job queue waits, so the CPU goes to the meeting. `internal/llm` writes the notes: one request for a short meeting, parts and a merge for a long one (reusing the notes written during the meeting), with rate limits waited out.
+
+```
+browser mic/tab ──AudioWorklet 16 kHz──▶ POST /api/meetings/{id}/audio?offset=N ──▶ audio.pcm
+                                                                                       │
+browser ◀──SSE /api/meetings/{id}/events── live/segments.jsonl, partial.json ◀── python -m whisperplus.live
+                                                │ end
+                                                ▼
+                         notes (internal/llm) + a full job with speaker labels ──▶ notes rewritten
+```
 
 ## Develop
 
 ```bash
 npm run typecheck && npm run lint
-npm test             # Go: store, engine, API and review (with the Python parity check)
+npm test             # Go: store, engine, API, review (with the Python parity check), meetings and notes;
+                     # then the browser-side meeting code (worklet resampling, uploader) in Node
 ```
 
 `go vet ./internal/...` (not `./...`: route folders like `[id]` aren't valid Go import paths; Next.js compiles them itself).

@@ -18,11 +18,25 @@ from .audio import SAMPLE_RATE
 _model = None
 
 
+def load_model():
+    """A new Silero VAD model.
+
+    The ONNX copy (run by onnxruntime) is used when possible: PyTorch 2.16
+    removed torch.jit.load, which the TorchScript copy needs, so a fresh
+    install would otherwise fail at this stage. Both give the same answers.
+    """
+    from silero_vad import load_silero_vad
+    try:
+        import onnxruntime  # noqa: F401
+        return load_silero_vad(onnx=True)
+    except ImportError:
+        return load_silero_vad()
+
+
 def _get_model():
     global _model
     if _model is None:
-        from silero_vad import load_silero_vad
-        _model = load_silero_vad()
+        _model = load_model()
     return _model
 
 

@@ -69,6 +69,25 @@ cd web && npm install && npm run dev
 
 Then open http://127.0.0.1:3000. You need Node.js 20.9+, Go 1.24+ and ffmpeg. See [`web/README.md`](web/README.md) for production use, settings and how it works.
 
+## Meetings: live notes
+
+The app's **Meetings** page takes notes while people talk. Pick where the meeting is:
+
+- **In the room:** your laptop's microphone listens to everyone.
+- **Online call:** the browser records the tab your Google Meet, Zoom or Teams call is in (choose the tab and tick *Share tab audio*), plus your own microphone. Your words are marked *You*, everyone else's *Others*.
+
+Text appears as people speak: a grey line that sharpens while someone talks, then final text about a second after they pause. You can mark a moment (M) or type your own notes (N) as you go. When you end the meeting you get a summary, decisions, action items with who and when, key points, open questions and topics, each linked to the moment it was said. A minute or two later the whole recording is transcribed again with speaker labels, and the notes are rewritten from that.
+
+The recording and the transcript stay on your computer. The notes are written by a model you choose on the **System** page:
+
+| Choice | What it costs | What leaves your computer |
+| --- | --- | --- |
+| Groq, `openai/gpt-oss-120b` (default suggestion) | Free plan, with a key from [console.groq.com](https://console.groq.com/keys) | The transcript's text |
+| Ollama on this computer, e.g. `qwen3:8b` | Free | Nothing |
+| Any OpenAI-compatible server | Depends on the server | The transcript's text |
+
+Long meetings are read in parts that fit Groq's free-plan limits and then merged, and rate limits are waited out. Measured on this project's 4-core test machine with Parakeet: final text 0.7 to 1.3 s after each sentence ends, and the live transcriber used about 8% of real time, so it keeps up easily. A desktop meeting app (not a browser tab) on Linux can't share its sound through the browser: join from the browser, or choose *In the room* with your speakers' "Monitor" device as the microphone.
+
 ## Models
 
 | Name | Status | Notes |
@@ -161,10 +180,12 @@ whisperplus/
   review_server.py local review server (127.0.0.1, standard library only)
   review_ui/       the review page (one HTML file, works offline)
   worker.py        long-lived JSON-lines worker the web app drives (progress, playback copy, waveform)
+  live.py          live meeting transcriber: follows each meeting's audio file, writes final and partial text
   cli.py           whisperplus command: transcribe, eval, benchmark, review, doctor
 web/             the app: Next.js front end, Go API and job engine (see web/README.md)
   app/             pages, and app/api/**/route.go (thin Go route handlers)
-  internal/        Go: store (files + locks), engine (queue + worker), review (Python parity), api
+  internal/        Go: store (files + locks), engine (queue + worker), review (Python parity), api,
+                   meet (live meetings), llm (meeting notes: Groq, Ollama, OpenAI-compatible)
   components/      the studio, the transcript desk (waveform, editor, side panel), shared UI
 tests/          pytest -q   (real models: WHISPERPLUS_RUN_MODELS=1 pytest -q tests/test_models.py)
 .github/        CI: fast tests and the web app (Go tests, typecheck, lint, build) on every push and PR;
@@ -185,4 +206,5 @@ tests/          pytest -q   (real models: WHISPERPLUS_RUN_MODELS=1 pytest -q tes
 - [ ] Windowed processing for 3-hour+ recordings
 - [ ] Fine-tune the best model on Ghanaian-English audio
 - [x] An app: upload, progress, review against the audio, speaker names, corrected exports (`web/`)
-- [ ] Live transcription
+- [x] Live transcription: meeting notes from a microphone or an online call (`web/`, Meetings)
+- [ ] Measure live accuracy against the full pass on real meetings
