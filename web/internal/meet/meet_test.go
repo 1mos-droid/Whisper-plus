@@ -87,6 +87,13 @@ func newStore(t *testing.T) *store.Store {
 	return st
 }
 
+// stopAll stops this store's meeting runner and the job runner a finished
+// meeting starts, so nothing writes to the folder while it is removed.
+func stopAll(st *store.Store) {
+	Shutdown(st, 5*time.Second)
+	engine.Shutdown(st, 5*time.Second)
+}
+
 func newMeeting(t *testing.T, st *store.Store, channels int) *Meeting {
 	t.Helper()
 	m := &Meeting{ID: NewID(), Title: "Budget sync", Mode: ModeRoom, Channels: channels, Status: StatusLive, Model: DefaultModel}
@@ -230,7 +237,7 @@ func TestMeetingEndToEnd(t *testing.T) {
 	NewLLM = func(*store.Store) (*llm.Client, string) {
 		return llm.New(llm.Config{Provider: llm.ProviderCustom, URL: srv.URL, Model: "fake", ChunkChars: 24000}), ""
 	}
-	t.Cleanup(func() { Shutdown(st, 5*time.Second) })
+	t.Cleanup(func() { stopAll(st) })
 	m := newMeeting(t, st, 1)
 	m, _ = Update(st, m.ID, func(m *Meeting) error { m.TitleAuto = true; return nil })
 	Ensure(st)
@@ -290,7 +297,7 @@ func TestMeetingEndToEnd(t *testing.T) {
 func TestNotesWithoutAModelSayWhy(t *testing.T) {
 	st := newStore(t)
 	NewLLM = func(*store.Store) (*llm.Client, string) { return nil, "Add a Groq API key." }
-	t.Cleanup(func() { Shutdown(st, 5*time.Second) })
+	t.Cleanup(func() { stopAll(st) })
 	m := newMeeting(t, st, 1)
 	Ensure(st)
 	Append(st, m, 0, make([]byte, 64000))
@@ -317,7 +324,7 @@ func TestLiveNotesDuringTheMeeting(t *testing.T) {
 	}
 	oldEvery, oldWords := NotesEvery, NotesMinWords
 	NotesEvery, NotesMinWords = 50*time.Millisecond, 10
-	t.Cleanup(func() { NotesEvery, NotesMinWords = oldEvery, oldWords; Shutdown(st, 5*time.Second) })
+	t.Cleanup(func() { stopAll(st); NotesEvery, NotesMinWords = oldEvery, oldWords })
 	m := newMeeting(t, st, 1)
 	Ensure(st)
 	Append(st, m, 0, make([]byte, 32000*6)) // six sentences, 7 words each
